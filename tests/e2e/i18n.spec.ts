@@ -342,7 +342,7 @@ test.describe('localisation: Japanese pages', () => {
   test('zen garden speaks Japanese', async ({ page }) => {
     await page.goto('/ja/');
     await expect(page.locator('#garden h2')).toHaveText('静かな庭と、休みなく動くシステム');
-    await expect(page.locator('#garden-hint')).toContainText('砂をドラッグすると砂紋を描けます');
+    await expect(page.locator('#garden-hint')).toContainText('砂をなぞると砂紋が描けます');
     await expect(page.locator('#garden canvas')).toHaveAttribute('aria-label', /枯山水/);
 
     await page.evaluate(() => {
@@ -357,7 +357,7 @@ test.describe('localisation: Japanese pages', () => {
     await expect(seasons.getByRole('button')).toHaveText(['春', '夏', '秋', '冬']);
     await expect(page.locator('#garden-status')).toHaveText('すべてのシステムが安定稼働中です。');
     await page.getByRole('button', { name: '鯉の池：鯉にえさをあげる' }).press('Enter');
-    await expect(page.locator('#garden-status')).toHaveText('鯉が何かと寄ってきました。');
+    await expect(page.locator('#garden-status')).toHaveText('鯉がえさを求めて集まってきました。');
     await page.getByRole('button', { name: 'イベント基盤（Kafka）：負荷を追加' }).focus();
     await page.keyboard.press('f');
     await expect(page.locator('#garden-status')).toContainText('Kafka ブローカーが停止');
