@@ -244,6 +244,22 @@ Asked for: "improve more … the japanese garden", all of (A) `/ja/` copy and la
 - [x] Lighthouse on the box (local preview, 3 runs each): `/` and `/ja/` desktop and mobile 100/100/100/100, CLS 0, `network-dependency-tree-insight` 1
 - [ ] Suvam to review the Japanese wording (ideally with a native reader) before merge
 
+**Zen garden v4: realistic drawing + real system behaviour (2026-12-04, prepared on the box as `feat/garden-v4`, patch only)**
+
+Asked for: both (A) a more realistic drawing and (B) more real system features on the existing stones. One shared scene for EN and JA.
+
+- [x] Market check: other canvas gardens (heightfield-lit gravel with a low sun, wave-equation ponds with caustics, spine-driven koi) get their realism from per-pixel lighting; we fake the same cues with layered Canvas 2D strokes and patterns to stay inside the size budget
+- [x] A, drawing: sand grain with lit and shadowed granules and a soft shadow side on every rake groove (user rake too); rougher faceted stones with lichen; damp, tufted sugigoke moss with dew outside winter; moving caustic light in the streams and the koi pond plus a sky glint; the 雪見灯籠's light falls on the nearby sand; koi swim in bursts and glides with a tail beat, folding fins, depth fade and small wakes
+- [x] B, system behaviour on the same five stones: a consumer-lag gauge round Kafka (blue, amber from lag 9, red at the high-water mark); producer retries with exponential backoff while Kafka is down (`retry {n}` chips); backpressure to Payments and GraphQL when Kafka's buffer passes the high-water mark (slower sends, an amber pulse back up their streams, `throttled` chips); consumers catch up faster while lagging. Counts on the page come from the live simulation only, no production figures
+- [x] B, dead-letter queue: a つくばい (stone water basin) stands for the DLQ. If MongoDB stays down after three consumer write retries, events are parked there (`{n} parked`); once MongoDB is back they are replayed automatically, and the basin is also a 44px button (`DLQ: replay parked events`) that explains when there is nothing to replay or MongoDB is still down
+- [x] Every new state is announced in the `aria-live` region in EN and natural JA です/ます; status chips stay under the short name (new amber `zg-warn` chip for lag, retries, throttling and parked events); full names stay in the button labels. Reduced motion jumps the still frame ahead so retries, lag and the DLQ show without animation
+- [x] Static WebP fallbacks regenerated from the new still frame (autumn, light/dark, wide/tall)
+- [x] Garden chunk 25.1 KB gzipped (was 21.7 KB); still lazy (IntersectionObserver + idle), reserved box, 2x DPR cap
+- [x] Playwright: new `tests/e2e/zen-garden-systems.spec.ts` (retries, lag and backpressure announcements and chips, DLQ park and replay in JA, DLQ button size and messages, reduced-motion DLQ still frame, mobile chips not overlapping); label and caption tests updated for the sixth (DLQ) label. Full suite 831 passing, 9 skipped (the phone-context test runs once)
+- [x] Lighthouse on the box (local preview, 3 runs each): `/` and `/ja/` desktop and mobile 100/100/100/100, CLS 0, `network-dependency-tree-insight` 1
+- [x] A consumer that stays down also dead-letters: lag builds first, then after the same three-retry timeout remaining events park in the tsukubai and are replayed when the consumer comes back (Suvam asked for this after reviewing v4)
+- [ ] Suvam to review the new Japanese status lines (including the consumer-down DLQ announcements)
+
 ---
 
 ### 📋 Next
@@ -277,7 +293,7 @@ Missing / proposed fixes:
 - [ ] Stage 3: skills view, a toggle or search that regroups the same stones by meaning ("payments", "Kafka", "LLM"), grouping computed ahead of time (no live AI)
 - [ ] Stage 4: Builds stones, a tiny stone per game card (Lemonade Day, DevArcade, Framekar) that ripples on hover and links to the live game
 - [ ] Stage 5: a "behind the garden" note on how the scene is built (seasonal touches shipped in v2)
-- [ ] Garden polish to consider: split the first build across frames to shorten the one long task on slow phones; regenerate the fallback WebPs whenever the garden's look changes (last regenerated for v3, 2026-12-03)
+- [ ] Garden polish to consider: split the first build across frames to shorten the one long task on slow phones; regenerate the fallback WebPs whenever the garden's look changes (last regenerated for v4, 2026-12-04)
 
 **Mobile follow-ups (from the 2026-11-02 check)**
 

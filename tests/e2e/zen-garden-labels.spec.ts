@@ -68,6 +68,7 @@ test.describe('zen garden labels', () => {
       'Kafka',
       'コンシューマー',
       'MongoDB',
+      'DLQ',
     ]);
     // Full names stay in the accessible labels
     await expect(
@@ -114,6 +115,7 @@ test.describe('zen garden labels', () => {
       'Kafka',
       'Consumers',
       'MongoDB',
+      'DLQ',
     ]);
     await labelsFitAndDontCollide(page);
     await page.getByRole('button', { name: 'Consumers: add load' }).focus();

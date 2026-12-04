@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 
 const CAPTION =
-  'Each stone is a kind of system I build. Events flow from producers through Kafka to consumers, staying calm under load and recovering from failure.';
+  'Each stone is a kind of system I build. Events flow from producers through Kafka to consumers, staying calm under load and recovering from failure. Break a stone to see consumer lag, retries, backpressure and the dead-letter queue at work.';
 
 /** Scroll the garden into view without smooth scrolling. */
 async function scrollToGarden(page: Page) {
@@ -66,7 +66,8 @@ test.describe('zen garden', () => {
     });
     expect(chunks).toHaveLength(1);
     await expect(page.locator('#garden .zg-stone')).toHaveCount(5);
-    await expect(page.locator('#garden .zg-label')).toHaveCount(5);
+    // five stones plus the dead-letter basin
+    await expect(page.locator('#garden .zg-label')).toHaveCount(6);
     await expect(page.locator('#garden-status')).toHaveText('All systems steady.');
     expect(await paintedRatio(page)).toBeGreaterThan(0.95);
 

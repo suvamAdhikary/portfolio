@@ -27,11 +27,11 @@ const en: GardenSectionText = {
   intro:
     'The backend I build is meant to feel like this: calm on the surface while events keep moving underneath.',
   caption:
-    'Each stone is a kind of system I build. Events flow from producers through Kafka to consumers, staying calm under load and recovering from failure.',
+    'Each stone is a kind of system I build. Events flow from producers through Kafka to consumers, staying calm under load and recovering from failure. Break a stone to see consumer lag, retries, backpressure and the dead-letter queue at work.',
   hint: 'Drag to rake the sand. Tap a stone to add load, hold it to break it.',
   seasonGroup: 'Season',
   canvasLabel:
-    'A top-down Japanese rock garden that changes with the seasons: raked sand, moss islands with stones, streams carrying floating lanterns, a koi pond with a red bridge, a snow-viewing stone lantern and a seasonal tree. Each stone stands for a real system: Payments and a GraphQL gateway send lanterns, standing for events, down the streams into the Kafka pond, then on to Consumers and into the MongoDB pond.',
+    'A top-down Japanese rock garden that changes with the seasons: raked sand, moss islands with stones, streams carrying floating lanterns, a koi pond with a red bridge, a snow-viewing stone lantern, a stone water basin that stands for the dead-letter queue, and a seasonal tree. Each stone stands for a real system: Payments and a GraphQL gateway send lanterns, standing for events, down the streams into the Kafka pond, then on to Consumers and into the MongoDB pond.',
   seasons: null,
   canvas: null,
 };
@@ -43,11 +43,11 @@ const ja: GardenSectionText = {
   intro:
     '私がつくるバックエンドは、この庭のような存在でありたいと考えています。表から見れば穏やかで、その下ではイベントが絶え間なく流れ続けています。',
   caption:
-    'それぞれの石が、私が手がけてきたシステムを表しています。イベントはプロデューサーから Kafka を経てコンシューマーへ流れ、MongoDB に届きます。負荷が急に高まっても滞らず、障害が起きても欠損なく復旧する。そんな設計を目指しています。',
+    'それぞれの石が、私が手がけてきたシステムを表しています。イベントはプロデューサーから Kafka を経てコンシューマーへ流れ、MongoDB に届きます。負荷が急に高まっても滞らず、障害が起きても欠損なく復旧する。そんな設計を目指しています。石を止めると、コンシューマーのラグ、再送、バックプレッシャー、デッドレターキューの動きを確かめられます。',
   hint: '砂をなぞると砂紋が描けます。石をタップで負荷を追加、長押しで障害を再現できます。',
   seasonGroup: '季節',
   canvasLabel:
-    '季節とともに移ろう枯山水を上から見た図。砂紋、三尊石組を据えた苔の島、灯籠を運ぶ流れ、朱塗りの橋がかかる鯉の池、雪見灯籠、季節の木があります。石はそれぞれ実際のシステムを表し、決済と GraphQL ゲートウェイがイベントを表す灯籠を流れに乗せて Kafka の池へ送り、そこからコンシューマーを経て MongoDB の池へ届けます。',
+    '季節とともに移ろう枯山水を上から見た図。砂紋、三尊石組を据えた苔の島、灯籠を運ぶ流れ、朱塗りの橋がかかる鯉の池、雪見灯籠、デッドレターキューを表すつくばい、季節の木があります。石はそれぞれ実際のシステムを表し、決済と GraphQL ゲートウェイがイベントを表す灯籠を流れに乗せて Kafka の池へ送り、そこからコンシューマーを経て MongoDB の池へ届けます。',
   seasons: { spring: '春', summer: '夏', autumn: '秋', winter: '冬' },
   canvas: {
     nodes: {
@@ -72,7 +72,7 @@ const ja: GardenSectionText = {
         'GraphQL ゲートウェイが復旧しました。',
       ],
       kafka: [
-        'Kafka ブローカーが停止。プロデューサーはイベントを手元で保持しています…',
+        'Kafka ブローカーが停止。決済と GraphQL はイベントを手元に保持し、間隔を空けて再送しています…',
         'Kafka が復旧。プロデューサーが保留分を送り出し、欠損はありません。',
       ],
       cons: [
@@ -80,7 +80,7 @@ const ja: GardenSectionText = {
         'コンシューマーが復旧。バッファを消化し、欠損はありません。',
       ],
       mongo: [
-        'MongoDB が利用不可。コンシューマーは書き込みを保持し、リトライしています…',
+        'MongoDB が利用不可。コンシューマーは書き込みを保持し、間隔を空けて再試行しています…',
         'MongoDB が復旧。書き込みが追いつきました。',
       ],
     },
@@ -108,6 +108,32 @@ const ja: GardenSectionText = {
     unavailable: '利用不可',
     buffer: 'バッファ {n}件',
     saved: '保存 {n}件',
+    dlq: 'デッドレターキュー',
+    dlqShort: 'DLQ',
+    dlqBtn: '{name}：退避したイベントを再処理',
+    retry: '再送 {n}回目',
+    throttled: '送信抑制中',
+    retrying: '再試行中',
+    lag: 'ラグ {n}件',
+    parked: '退避 {n}件',
+    replaying: '再処理中',
+    lagOn:
+      'コンシューマーのラグが増えています。追いつくまで、Kafka がすべてのイベントを保持します。',
+    lagOff: 'コンシューマーが追いつき、ラグは通常に戻りました。',
+    bpOn: 'Kafka のバッファが上限に近づいています。バックプレッシャーにより、決済と GraphQL が送信ペースを落とします。',
+    bpOff: 'バッファに余裕が戻りました。決済と GraphQL は通常のペースで送信しています。',
+    dlqOn:
+      'MongoDB の障害が続いています。再試行を重ねたイベントは、デッドレターキューに退避されます。',
+    redrive: 'MongoDB が復旧しました。デッドレターキューから{n}件のイベントを再処理しています。',
+    dlqEmpty: 'デッドレターキューは空です。',
+    dlqWait:
+      'MongoDB の障害が続いているため、退避したイベントはデッドレターキューで待機しています。',
+    dlqOnCons:
+      'コンシューマーの障害が続いています。再試行を重ねても受け取れないイベントは、デッドレターキューに退避されます。',
+    redriveCons:
+      'コンシューマーが復旧しました。デッドレターキューから{n}件のイベントを再処理しています。',
+    dlqWaitCons:
+      'コンシューマーの障害が続いているため、退避したイベントはデッドレターキューで待機しています。',
   },
 };
 
