@@ -230,6 +230,20 @@ Approved from the 2 Nov SEO audit ("Start with the SEO metadata polish").
 - [x] Playwright: `tests/e2e/seo.spec.ts` (ProfilePage / TechArticle JSON-LD on all EN + JA pages, OG and Twitter tags + every card is a 200 `image/png` at 1200x630, manifest + icon sizes, favicon, sitemap `lastmod` + hreflang, search button name) across all 10 viewport/theme projects
 - [ ] After deploy: check the cards with LinkedIn Post Inspector / the X card validator and the JSON-LD with Google's Rich Results Test; resubmit the sitemap in Search Console
 
+**Zen garden v3: Japanese polish + visual pass (2026-12-03, in review on `feat/garden-v3`)**
+
+Asked for: "improve more … the japanese garden", all of (A) `/ja/` copy and labels, (B) a more Japanese drawing, (C) another visual pass for both languages.
+
+- [x] A, `/ja/` copy: eyebrow is now `システム・流れ` (was the English `SYSTEMS` plus a lone `流れ`); intro, caption, hint and several status lines rewritten in natural です/ます (`砂をなぞると砂紋が描けます。…`, `鯉がえさを求めて集まってきました。`); status chips `バッファ {n}件` / `保存 {n}件` / `停止中` / `利用不可`. Strings in `src/i18n/garden.ts` (new `eyebrowNote` field). Other `/ja/` section eyebrows (About, Experience …) are still English by design; left unchanged
+- [x] A + C, stone labels for both languages: short names on the stones at every width (`決済` `GraphQL` `Kafka` `コンシューマー` `MongoDB` / `Payments` `GraphQL` `Kafka` `Consumers` `MongoDB`); full names stay in the button labels and announcements. The status is its own chip stacked under the name (quiet blue while buffering, solid orange when down), never run into the name. Japanese labels, hint and status use a Japanese system font stack instead of Latin monospace
+- [x] B + C, drawing (shared by both languages, so one scene to maintain): hand-raked 沙紋 (five-tine passes with their own drift and depth instead of identical sine lines), faceted stones with a lit top face, a 三尊石組 on the Kafka island, longer shadows for taller stones, tufted moss edges, a 雪見灯籠 (snow-viewing lantern with umbrella roof, curved legs and a snow cap in winter) in place of the generic lantern, arched shading and patchy snow on the bridge, softer spring/summer moss
+- [x] Mobile: the bridge moves up the Kafka stream and Kafka's label sits lower right, so no label collides with the bridge or a stream; season buttons are now 44x44px targets
+- [x] Static WebP fallbacks regenerated from the new still frame (autumn, light/dark, wide/tall)
+- [x] Garden chunk 21.7 KB gzipped (was 21.1 KB)
+- [x] Playwright: new `tests/e2e/zen-garden-labels.spec.ts` (JA eyebrow, short stone names, buffer/down chips stacked under the name for JA and EN, labels inside the garden and not overlapping, 44px season buttons, fail and recover, no horizontal overflow); `i18n.spec.ts` updated for the new hint and koi lines. Full suite 760 passing across all 10 projects
+- [x] Lighthouse on the box (local preview, 3 runs each): `/` and `/ja/` desktop and mobile 100/100/100/100, CLS 0, `network-dependency-tree-insight` 1
+- [ ] Suvam to review the Japanese wording (ideally with a native reader) before merge
+
 ---
 
 ### 📋 Next
@@ -263,7 +277,7 @@ Missing / proposed fixes:
 - [ ] Stage 3: skills view, a toggle or search that regroups the same stones by meaning ("payments", "Kafka", "LLM"), grouping computed ahead of time (no live AI)
 - [ ] Stage 4: Builds stones, a tiny stone per game card (Lemonade Day, DevArcade, Framekar) that ripples on hover and links to the live game
 - [ ] Stage 5: a "behind the garden" note on how the scene is built (seasonal touches shipped in v2)
-- [ ] Garden polish to consider: split the first build across frames to shorten the one long task on slow phones; regenerate the fallback WebPs whenever the garden's look changes
+- [ ] Garden polish to consider: split the first build across frames to shorten the one long task on slow phones; regenerate the fallback WebPs whenever the garden's look changes (last regenerated for v3, 2026-12-03)
 
 **Mobile follow-ups (from the 2026-11-02 check)**
 

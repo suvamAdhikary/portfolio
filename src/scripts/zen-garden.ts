@@ -274,7 +274,7 @@ const SEASONS: Record<Season, Palette> = {
   spring: {
     sand: '#ece5d4',
     gsh: 'rgba(96,74,44,.24)',
-    moss: ['#7ea640', '#97bb55', '#5f8a33', '#b0cc6e'],
+    moss: ['#6f9a3c', '#86ad4e', '#557d31', '#9fbe66'],
     canopy: ['#f8c9d7', '#f2abc2', '#fde2ea', '#e991ad', '#fff2f5'],
     bush: ['#3f6c30', '#527f3a'],
     bloom: ['#df4f97', '#ef80b6', '#c83a7e', '#f5a3c8'],
@@ -287,7 +287,7 @@ const SEASONS: Record<Season, Palette> = {
   summer: {
     sand: '#ebe3cc',
     gsh: 'rgba(96,78,40,.24)',
-    moss: ['#4f912f', '#66a73c', '#3d7a25', '#86bd4f'],
+    moss: ['#4d8a33', '#62a03f', '#3b7228', '#7fb352'],
     canopy: ['#5f9c40', '#4b8a34', '#76b04e', '#3a7329', '#8cc05d'],
     bush: ['#3c6d2e', '#4c8038'],
     bloom: ['#5a7fd8', '#8aa3e8', '#9b7bd6', '#70a3e3', '#c9b2ef'],
@@ -339,7 +339,9 @@ const NODES: [NodeId, string, number][] = [
  * filled in at run time.
  */
 export interface GardenText {
+  /** Full names, used in accessible labels and status messages. */
   nodes: Record<NodeId, string>;
+  /** Short names drawn on the stones themselves (fall back to `nodes`). */
   short: Partial<Record<NodeId, string>>;
   seasons: Record<Season, string>;
   fail: Record<NodeId, [string, string]>;
@@ -366,7 +368,7 @@ export interface GardenText {
 
 export const GARDEN_TEXT_EN: GardenText = {
   nodes: Object.fromEntries(NODES.map(([id, name]) => [id, name])) as Record<NodeId, string>,
-  short: { gql: 'GraphQL', kafka: 'Kafka' },
+  short: { pay: 'Payments', gql: 'GraphQL', kafka: 'Kafka', cons: 'Consumers', mongo: 'MongoDB' },
   seasons: { spring: 'Spring', summer: 'Summer', autumn: 'Autumn', winter: 'Winter' },
   fail: {
     pay: ['Payments paused. GraphQL keeps producing.', 'Payments back online.'],
@@ -414,17 +416,18 @@ const fill = (tpl: string, name: string | number) =>
   tpl.replace('{name}', String(name)).replace('{n}', String(name));
 const STONES: Record<NodeId, StoneDef[]> = {
   pay: [
-    [-0.12, -0.08, 0.44, 0.82, '#8f9296'],
-    [0.36, 0.26, 0.22, 0.8, '#a19d96'],
+    [-0.12, -0.08, 0.44, 0.8, '#8f9296'],
+    [0.38, 0.28, 0.2, 0.84, '#a19d96'],
   ],
   gql: [
     [0.02, -0.06, 0.42, 0.62, '#7f858c'],
     [-0.34, 0.3, 0.2, 0.85, '#9e9a92'],
   ],
+  // 三尊石組: a dominant central stone flanked by two smaller attendants, set unevenly
   kafka: [
-    [0.02, -0.14, 0.44, 0.78, '#6f747b'],
-    [-0.38, 0.2, 0.3, 0.8, '#8b8e92'],
-    [0.36, 0.22, 0.27, 0.86, '#9a978f'],
+    [0.04, -0.16, 0.47, 0.74, '#6c7178'],
+    [-0.42, 0.16, 0.27, 0.82, '#8b8e92'],
+    [0.4, 0.26, 0.22, 0.9, '#9a978f'],
   ],
   cons: [
     [-0.16, 0.02, 0.36, 0.8, '#8a8d90'],
@@ -804,8 +807,9 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
     });
     const s3 = segs[2],
       s4 = segs[3],
-      bs = s4.len > s3.len * 0.8 ? s4 : s3,
-      bp = posAt(bs, bs.len * 0.5);
+      // portrait: keep the bridge high on the Kafka stream, clear of the stone labels
+      bs = portrait ? s3 : s4.len > s3.len * 0.8 ? s4 : s3,
+      bp = posAt(bs, bs.len * (portrait ? 0.4 : 0.5));
     bridge = {
       x: bp.x,
       y: bp.y,
@@ -917,8 +921,25 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
       r = rnd(seed);
     g.scale(dpr, dpr);
     g.translate(sz / 2, sz / 2);
-    const p = blobPts(0, 0, sr, sr * el, r, 11, 0.15);
-    trace(g, p);
+    // Faceted rather than pebble-round: fewer, rougher points joined mostly by straight edges
+    const p = blobPts(0, 0, sr, sr * el, r, 9, 0.17);
+    const facet = (q: Pt[]) => {
+      g.beginPath();
+      q.forEach((v, i) => {
+        const w = q[(i + 1) % q.length];
+        if (!i) g.moveTo((v[0] + w[0]) / 2, (v[1] + w[1]) / 2);
+        else g.lineTo((v[0] + w[0]) / 2, (v[1] + w[1]) / 2);
+        g.arcTo(
+          w[0],
+          w[1],
+          (w[0] + q[(i + 2) % q.length][0]) / 2,
+          (w[1] + q[(i + 2) % q.length][1]) / 2,
+          sr * 0.12
+        );
+      });
+      g.closePath();
+    };
+    facet(p);
     const gr = g.createRadialGradient(
       -sr * 0.4,
       -sr * 0.5,
@@ -933,7 +954,7 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
     g.fillStyle = gr;
     g.fill();
     g.save();
-    trace(g, p);
+    facet(p);
     g.clip();
     for (let i = 0; i < sr * 3; i++) {
       g.fillStyle = r() < 0.5 ? 'rgba(30,30,35,.18)' : 'rgba(255,255,255,.16)';
@@ -941,8 +962,14 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
       g.arc((r() - 0.5) * sr * 2, (r() - 0.5) * sr * 2, 0.4 + r() * 1.1, 0, TAU);
       g.fill();
     }
-    g.strokeStyle = 'rgba(30,30,35,.16)';
+    // lit top plane and a ridge, so each stone reads as a rock with a face, not a pebble
+    const top: Pt[] = p.map((v): Pt => [v[0] * 0.58 - sr * 0.16, v[1] * 0.52 - sr * 0.2]);
+    facet(top);
+    g.fillStyle = 'rgba(255,255,255,.14)';
+    g.fill();
+    g.strokeStyle = 'rgba(30,30,35,.14)';
     g.lineWidth = 1;
+    g.stroke();
     for (let i = 0; i < 3; i++) {
       const y = (r() - 0.3) * sr;
       g.beginPath();
@@ -951,7 +978,7 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
       g.stroke();
     }
     g.translate(-1, -1.2);
-    trace(g, p);
+    facet(p);
     g.strokeStyle = 'rgba(255,255,255,.4)';
     g.lineWidth = 1.6;
     g.stroke();
@@ -967,7 +994,7 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
       g.fill();
     }
     g.restore();
-    trace(g, p);
+    facet(p);
     g.strokeStyle = 'rgba(25,25,30,.45)';
     g.lineWidth = 1;
     g.stroke();
@@ -1083,9 +1110,37 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
     }
     g.restore();
     trace(g, p);
-    g.strokeStyle = rgba('#2e3a14', 0.35);
+    g.strokeStyle = rgba('#2e3a14', 0.28);
     g.lineWidth = 1;
     g.stroke();
+    // Soft, tufted edge: moss creeps a little onto the gravel instead of ending in a hard line
+    const n = p.length;
+    for (let i = 0; i < n; i++) {
+      const a0 = p[i],
+        a1 = p[(i + 1) % n],
+        m = Math.max(2, Math.round(hyp(a1[0] - a0[0], a1[1] - a0[1]) / 3));
+      for (let k = 0; k < m; k++) {
+        const u = (k + rr()) / m,
+          ex = lerp(a0[0], a1[0], u),
+          ey = lerp(a0[1], a1[1], u),
+          ox = (ex - x) / r,
+          oy = (ey - y) / r,
+          o = (rr() - 0.35) * 3.2;
+        g.fillStyle = rgba(pick(rr, pal.moss), 0.75);
+        g.beginPath();
+        g.arc(ex + ox * o, ey + oy * o, 0.7 + rr() * 1.5, 0, TAU);
+        g.fill();
+      }
+    }
+    if (pal.snow) {
+      g.fillStyle = 'rgba(250,252,255,.8)';
+      for (let i = 0; i < n; i += 2) {
+        const v = p[i];
+        g.beginPath();
+        g.arc(v[0], v[1], 1 + rr() * 1.6, 0, TAU);
+        g.fill();
+      }
+    }
   }
 
   function pebbles(g: Ctx, sg: Seg, r: Rand) {
@@ -1354,77 +1409,118 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
     }
   }
 
+  // 雪見灯籠 (snow-viewing lantern): wide umbrella roof, low firebox and curved legs; the
+  // lantern that traditionally stands at the edge of a pond.
   function drawStoneLantern(g: Ctx, pal: Palette) {
     const { x, h } = lant,
       y = lant.y,
-      cyl = (cx: number, w: number, base: string) => {
-        const gr = g.createLinearGradient(cx - w / 2, 0, cx + w / 2, 0);
-        gr.addColorStop(0, shade(base, 0.35));
+      stone = '#9a9b97',
+      lin = (x0: number, x1: number, base: string) => {
+        const gr = g.createLinearGradient(x0, 0, x1, 0);
+        gr.addColorStop(0, shade(base, 0.32));
         gr.addColorStop(0.45, base);
-        gr.addColorStop(1, shade(base, -0.45));
+        gr.addColorStop(1, shade(base, -0.42));
         return gr;
       };
-    const stone = '#9b9c98';
-    g.fillStyle = 'rgba(30,25,15,.22)';
+    // shadow cast down-right onto the gravel
+    g.fillStyle = 'rgba(30,25,15,.2)';
     g.beginPath();
-    g.moveTo(x - h * 0.22, y);
-    g.lineTo(x + h * 0.5, y + h * 0.22);
-    g.lineTo(x + h * 0.62, y + h * 0.14);
-    g.lineTo(x + h * 0.22, y - h * 0.02);
-    g.closePath();
+    g.ellipse(x + h * 0.14, y + h * 0.03, h * 0.5, h * 0.1, 0.08, 0, TAU);
     g.fill();
-    g.beginPath();
-    g.ellipse(x + h * 0.04, y, h * 0.28, h * 0.07, 0, 0, TAU);
-    g.fill();
-    const box = (w: number, y0: number, y1: number) => {
-      g.fillStyle = cyl(x, w, stone);
-      g.fillRect(x - w / 2, y0, w, y1 - y0);
-      g.fillStyle = shade(stone, 0.3);
-      g.fillRect(x - w / 2, y0, w, Math.min(2, y1 - y0));
-    };
-    box(h * 0.46, y - h * 0.1, y);
-    box(h * 0.16, y - h * 0.5, y - h * 0.1);
-    box(h * 0.44, y - h * 0.57, y - h * 0.5);
-    box(h * 0.3, y - h * 0.77, y - h * 0.57);
-    g.fillStyle = '#2b2622';
-    g.fillRect(x - h * 0.07, y - h * 0.725, h * 0.14, h * 0.11);
-    lant.wx = x;
-    lant.wy = y - h * 0.67;
-    g.fillStyle = cyl(x, h * 0.74, stone);
-    g.beginPath();
-    g.moveTo(x - h * 0.4, y - h * 0.79);
-    g.quadraticCurveTo(x - h * 0.3, y - h * 0.8, x - h * 0.12, y - h * 0.9);
-    g.lineTo(x + h * 0.12, y - h * 0.9);
-    g.quadraticCurveTo(x + h * 0.3, y - h * 0.8, x + h * 0.4, y - h * 0.79);
-    g.lineTo(x + h * 0.36, y - h * 0.755);
-    g.lineTo(x - h * 0.36, y - h * 0.755);
-    g.closePath();
-    g.fill();
-    g.fillStyle = cyl(x, h * 0.1, stone);
-    g.beginPath();
-    g.arc(x, y - h * 0.94, h * 0.05, 0, TAU);
-    g.fill();
-    g.beginPath();
-    g.moveTo(x - h * 0.02, y - h * 0.98);
-    g.lineTo(x, y - h * 1.03);
-    g.lineTo(x + h * 0.02, y - h * 0.98);
-    g.fill();
-    g.fillStyle = rgba(pal.moss[2], 0.8);
-    for (let i = 0; i < 14; i++) {
+    // three curved legs (the middle one sits behind)
+    g.lineCap = 'round';
+    for (const [sx, w, d] of [
+      [0, h * 0.055, 0.25],
+      [-1, h * 0.07, 0],
+      [1, h * 0.07, 0],
+    ] as const) {
+      g.strokeStyle = d ? shade(stone, -0.3) : lin(x - h * 0.4, x + h * 0.4, stone);
+      g.lineWidth = w;
       g.beginPath();
-      g.arc(x - h * 0.22 + i * h * 0.033, y - h * 0.01 - (i % 3), 1.2 + (i % 2), 0, TAU);
+      g.moveTo(x + sx * h * 0.14, y - h * 0.37);
+      g.quadraticCurveTo(
+        x + sx * h * 0.3,
+        y - h * 0.3,
+        x + sx * h * 0.33,
+        y - h * 0.02 - d * h * 0.06
+      );
+      g.stroke();
+    }
+    // 中台: six-sided platform
+    const slab = (y0: number, y1: number, w0: number, w1: number) => {
+      g.fillStyle = lin(x - w1, x + w1, stone);
+      g.beginPath();
+      g.moveTo(x - w0, y0);
+      g.lineTo(x + w0, y0);
+      g.lineTo(x + w1, y1);
+      g.lineTo(x - w1, y1);
+      g.closePath();
+      g.fill();
+    };
+    slab(y - h * 0.44, y - h * 0.37, h * 0.2, h * 0.24);
+    // 火袋: firebox with a lit window
+    g.fillStyle = lin(x - h * 0.16, x + h * 0.16, stone);
+    g.fillRect(x - h * 0.15, y - h * 0.62, h * 0.3, h * 0.18);
+    g.strokeStyle = 'rgba(40,36,30,.35)';
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(x - h * 0.07, y - h * 0.62);
+    g.lineTo(x - h * 0.07, y - h * 0.44);
+    g.moveTo(x + h * 0.07, y - h * 0.62);
+    g.lineTo(x + h * 0.07, y - h * 0.44);
+    g.stroke();
+    g.fillStyle = '#2b2622';
+    g.fillRect(x - h * 0.055, y - h * 0.595, h * 0.11, h * 0.12);
+    lant.wx = x;
+    lant.wy = y - h * 0.535;
+    // 笠: broad umbrella roof with upturned tips (蕨手)
+    g.fillStyle = lin(x - h * 0.5, x + h * 0.5, stone);
+    g.beginPath();
+    g.moveTo(x - h * 0.52, y - h * 0.665);
+    g.quadraticCurveTo(x - h * 0.3, y - h * 0.7, x - h * 0.13, y - h * 0.8);
+    g.lineTo(x + h * 0.13, y - h * 0.8);
+    g.quadraticCurveTo(x + h * 0.3, y - h * 0.7, x + h * 0.52, y - h * 0.665);
+    g.quadraticCurveTo(x + h * 0.5, y - h * 0.62, x + h * 0.44, y - h * 0.615);
+    g.lineTo(x - h * 0.44, y - h * 0.615);
+    g.quadraticCurveTo(x - h * 0.5, y - h * 0.62, x - h * 0.52, y - h * 0.665);
+    g.closePath();
+    g.fill();
+    g.fillStyle = 'rgba(30,26,20,.28)';
+    g.fillRect(x - h * 0.44, y - h * 0.63, h * 0.88, h * 0.015);
+    // 宝珠: the jewel on top
+    g.fillStyle = lin(x - h * 0.06, x + h * 0.06, stone);
+    g.fillRect(x - h * 0.05, y - h * 0.84, h * 0.1, h * 0.045);
+    g.beginPath();
+    g.arc(x, y - h * 0.88, h * 0.05, 0, TAU);
+    g.fill();
+    g.beginPath();
+    g.moveTo(x - h * 0.025, y - h * 0.915);
+    g.lineTo(x, y - h * 0.97);
+    g.lineTo(x + h * 0.025, y - h * 0.915);
+    g.fill();
+    // moss at the feet
+    g.fillStyle = rgba(pal.moss[2], 0.75);
+    for (let i = 0; i < 12; i++) {
+      const sx = i % 3 === 0 ? -1 : i % 3 === 1 ? 1 : 0;
+      g.beginPath();
+      g.arc(x + sx * h * 0.33 + ((i * 7) % 5) - 2, y - (i % 2) * 1.5, 1.2 + (i % 2), 0, TAU);
       g.fill();
     }
     if (pal.snow) {
+      // what the lantern is named for: a soft cap of snow on the roof
       g.fillStyle = '#fbfcff';
       g.beginPath();
-      g.ellipse(x, y - h * 0.86, h * 0.36, h * 0.07, 0, 0, TAU);
+      g.moveTo(x - h * 0.47, y - h * 0.672);
+      g.quadraticCurveTo(x - h * 0.3, y - h * 0.735, x - h * 0.12, y - h * 0.83);
+      g.quadraticCurveTo(x, y - h * 0.86, x + h * 0.12, y - h * 0.83);
+      g.quadraticCurveTo(x + h * 0.3, y - h * 0.735, x + h * 0.47, y - h * 0.672);
+      g.quadraticCurveTo(x, y - h * 0.69, x - h * 0.47, y - h * 0.672);
       g.fill();
       g.beginPath();
-      g.ellipse(x, y - h * 0.57, h * 0.22, h * 0.03, 0, 0, TAU);
+      g.ellipse(x, y - h * 0.445, h * 0.2, h * 0.022, 0, 0, TAU);
       g.fill();
       g.beginPath();
-      g.ellipse(x, y - h * 0.1, h * 0.23, h * 0.03, 0, 0, TAU);
+      g.arc(x, y - h * 0.9, h * 0.035, PI, TAU);
       g.fill();
     }
   }
@@ -1455,9 +1551,22 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
       g.lineTo(x, w / 2);
       g.stroke();
     }
+    // the arch: lighter at the crown, darker where it meets the banks
+    const ar = g.createLinearGradient(-L / 2, 0, L / 2, 0);
+    ar.addColorStop(0, 'rgba(20,10,4,.3)');
+    ar.addColorStop(0.5, 'rgba(255,235,200,.16)');
+    ar.addColorStop(1, 'rgba(20,10,4,.3)');
+    g.fillStyle = ar;
+    g.fillRect(-L / 2, -w / 2, L, w);
     if (pal.snow) {
-      g.fillStyle = 'rgba(250,252,255,.85)';
-      g.fillRect(-L / 2 + 2, -w / 2 + 2, L - 4, w - 4);
+      // snow lies along the middle of the deck; the boards and rails still show
+      g.fillStyle = 'rgba(250,252,255,.82)';
+      g.beginPath();
+      g.ellipse(0, 0, L * 0.4, w * 0.26, 0, 0, TAU);
+      g.fill();
+      g.beginPath();
+      g.ellipse(-L * 0.3, w * 0.08, L * 0.12, w * 0.18, 0, 0, TAU);
+      g.fill();
     }
     for (const s of [-1, 1]) {
       g.fillStyle = '#c8352a';
@@ -1573,23 +1682,42 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
     g.drawImage(sandBase, 0, 0, W, H);
     sandPat = g.createPattern(sandBase, 'no-repeat')!;
     sandPat.setTransform(new DOMMatrix([1 / dpr, 0, 0, 1 / dpr, 0, 0]));
-    const lines = new Path2D();
-    for (let y = gap * 0.8; y < H; y += gap) {
-      lines.moveTo(0, y);
-      for (let x = 0; x <= W + 12; x += 12)
-        lines.lineTo(x, y + Math.sin(x * 0.011 + y * 0.03) * 1.1);
+    // Hand-raked 沙紋: one pass of the rake lays five parallel grooves that share the same
+    // gentle drift; neighbouring passes never line up perfectly and differ a little in depth.
+    const sr2 = rnd(23);
+    for (let y0 = gap * 0.8, k = 0; y0 < H + gap * 5; k++) {
+      const lines = new Path2D(),
+        p1 = sr2() * TAU,
+        p2 = sr2() * TAU,
+        a1 = 0.8 + sr2() * 1.2,
+        tilt = (sr2() - 0.5) * 2.4,
+        dep = 0.85 + sr2() * 0.35;
+      for (let i = 0; i < 5; i++) {
+        const y = y0 + i * gap;
+        lines.moveTo(-4, y);
+        for (let x = 0; x <= W + 12; x += 10)
+          lines.lineTo(
+            x,
+            y +
+              Math.sin(x * 0.006 + p1) * a1 +
+              Math.sin(x * 0.019 + p2 + i * 0.05) * 0.55 +
+              (x / W - 0.5) * tilt
+          );
+      }
+      g.lineWidth = 1.05 * dep;
+      g.save();
+      g.translate(0, -0.55);
+      g.strokeStyle = GSH;
+      g.globalAlpha = dep;
+      g.stroke(lines);
+      g.restore();
+      g.save();
+      g.translate(0, 0.65);
+      g.strokeStyle = GHI;
+      g.stroke(lines);
+      g.restore();
+      y0 += gap * (5 + 0.25 + sr2() * 0.3);
     }
-    g.lineWidth = 1.05;
-    g.save();
-    g.translate(0, -0.55);
-    g.strokeStyle = GSH;
-    g.stroke(lines);
-    g.restore();
-    g.save();
-    g.translate(0, 0.65);
-    g.strokeStyle = GHI;
-    g.stroke(lines);
-    g.restore();
     for (const s of segs) ringStroke(g, s.path, [sw * 0.8 + gap * 2, sw * 0.8 + gap]);
     ringDisk(g, pond.x, pond.y, pond.rx, pond.ry, [gap * 2.4, gap * 1.4]);
     for (const id of ['pay', 'gql', 'cons'] as const) {
@@ -1749,9 +1877,10 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
           sr = s[2] * n.r;
         g.fillStyle = 'rgba(25,30,10,.35)';
         g.beginPath();
+        // bigger stones stand taller, so they cast longer shadows
         g.ellipse(
-          n.x + s[0] * n.r + sr * 0.22,
-          n.y + s[1] * n.r + sr * 0.3,
+          n.x + s[0] * n.r + sr * (0.12 + s[2] * 0.4),
+          n.y + s[1] * n.r + sr * (0.18 + s[2] * 0.45),
           sr * 1.02,
           sr * s[3] * 1.02,
           0,
@@ -1942,7 +2071,7 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
       mg.arc(b.x, b.y, b.r * 1.05, 0, TAU);
       mg.fill();
     }
-    mg.fillRect(lant.x - lant.h * 0.25, lant.y - lant.h * 0.14, lant.h * 0.5, lant.h * 0.16);
+    mg.fillRect(lant.x - lant.h * 0.42, lant.y - lant.h * 0.14, lant.h * 0.84, lant.h * 0.18);
 
     scheduleTree();
     if (!rake || rake.width !== Math.ceil(W * dpr) || rake.height !== Math.ceil(H * dpr)) {
@@ -2699,7 +2828,7 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
   }
   const hitTree = (x: number, y: number) => hyp(x - tree.x, y - tree.y) < tree.R * 0.85;
   const hitLant = (x: number, y: number) =>
-    Math.abs(x - lant.x) < lant.h * 0.3 && y < lant.y + 4 && y > lant.y - lant.h * 1.05;
+    Math.abs(x - lant.x) < lant.h * 0.45 && y < lant.y + 4 && y > lant.y - lant.h * 1.05;
 
   function addRakePt(x: number, y: number) {
     const l = strokePts[strokePts.length - 1];
@@ -3470,9 +3599,12 @@ export function mountGarden(
       const d = Math.max(44, r * 2);
       box(stones[id], n.x, n.y, d, d);
       const lb = labels[id];
-      lb.name.textContent = L.W < 560 ? (SHORT[id] ?? name) : name;
-      lb.el.style.left = px(n.x);
-      lb.el.style.top = px(Math.min(L.H - 22, n.y + r + (id === 'mongo' ? 4 : 6)));
+      // Short name on the stone at every size; the full name is in the button's label
+      lb.name.textContent = SHORT[id] ?? name;
+      // portrait: Kafka's label sits to the lower right, off the stream that leaves to the left
+      const lx = L.portrait && id === 'kafka' ? n.x + n.r * 0.95 : n.x;
+      lb.el.style.left = px(clamp(lx, 48, L.W - 48));
+      lb.el.style.top = px(Math.min(L.H - 44, n.y + r + (id === 'mongo' ? 4 : 6)));
     }
     box(pondBtn, L.pond.x, L.pond.y, L.pond.rx * 2, L.pond.ry * 2);
     box(
