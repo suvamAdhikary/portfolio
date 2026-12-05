@@ -1,22 +1,52 @@
 import { test, expect, type Page } from '@playwright/test';
 
 const CAPTION =
-  'Each stone is a kind of system I build. Events flow from producers through Kafka to consumers, staying calm under load and recovering from failure. Break a stone to see consumer lag, retries, backpressure and the dead-letter queue at work.';
+  'Each stone is a kind of system I build. Events flow from producers through Kafka to consumers, staying calm under load and recovering from failure. Break a stone to see consumer lag, retries, backpressure and the dead-letter queue at work. Watch the design choices too: Kafka keeps order within each partition, a consumer group splits the partitions, the GraphQL gateway joins answers from its subgraphs, and MongoDB writes are idempotent, so a retried event is saved once.';
 
 /** Scroll the garden into view without smooth scrolling. */
 async function scrollToGarden(page: Page) {
-  await page.evaluate(() => {
-    const r = document.querySelector('[data-garden-root]')!.getBoundingClientRect();
-    window.scrollTo({ top: window.scrollY + r.top - 80, behavior: 'instant' });
-  });
+  await page.locator('#garden').scrollIntoViewIfNeeded();
+  await page.evaluate(() =>
+    document.querySelector('#garden')!.scrollIntoView({ block: 'center', behavior: 'auto' })
+  );
 }
 
-/** Fraction of sampled canvas pixels that are painted (non-transparent). */
+/**
+ * The garden as the visitor sees it: the WebGL2 terrain (when present) under the 2D canvas,
+ * flattened into one image. Returns a data URL, or pixel data when `px` is given.
+ */
+async function composite(page: Page, px?: [number, number]) {
+  return page.evaluate((px) => {
+    const cs = Array.from(
+      document.querySelectorAll<HTMLCanvasElement>('[data-garden-root] canvas')
+    );
+    const top = cs[0];
+    const o = document.createElement('canvas');
+    o.width = top.width;
+    o.height = top.height;
+    const g = o.getContext('2d')!;
+    // the GL canvas comes after the 2D one in the DOM but sits underneath it
+    for (const c of cs.slice().reverse()) g.drawImage(c, 0, 0, o.width, o.height);
+    if (!px) return o.toDataURL();
+    const d = g.getImageData(Math.floor(o.width * px[0]), Math.floor(px[1]), 1, 1).data;
+    return String(d[0] + d[1] + d[2]);
+  }, px);
+}
+
+/** Fraction of sampled pixels that are painted (non-transparent), GL and 2D layers together. */
 async function paintedRatio(page: Page) {
   return page.evaluate(() => {
-    const c = document.querySelector<HTMLCanvasElement>('[data-garden-root] canvas')!;
+    const cs = Array.from(
+      document.querySelectorAll<HTMLCanvasElement>('[data-garden-root] canvas')
+    );
+    const c = cs[0];
     if (!c.width || !c.height) return 0;
-    const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    const o = document.createElement('canvas');
+    o.width = c.width;
+    o.height = c.height;
+    const g = o.getContext('2d')!;
+    for (const k of cs.slice().reverse()) g.drawImage(k, 0, 0, o.width, o.height);
+    const d = g.getImageData(0, 0, o.width, o.height).data;
     let painted = 0;
     let n = 0;
     for (let i = 3; i < d.length; i += 4 * 97) {
@@ -62,7 +92,7 @@ test.describe('zen garden', () => {
 
     await scrollToGarden(page);
     await expect(page.locator('#garden')).toHaveAttribute('data-ready', 'true', {
-      timeout: 15_000,
+      timeout: 30_000,
     });
     expect(chunks).toHaveLength(1);
     await expect(page.locator('#garden .zg-stone')).toHaveCount(5);
@@ -73,7 +103,7 @@ test.describe('zen garden', () => {
 
     // The canvas box was reserved up front: initialising did not change the layout
     const box = await page.locator('[data-garden-root]').boundingBox();
-    const canvas = await page.locator('[data-garden-root] canvas').boundingBox();
+    const canvas = await page.locator('[data-garden-root] canvas').first().boundingBox();
     expect(Math.round(canvas!.width)).toBe(Math.round(box!.width));
     expect(Math.round(canvas!.height)).toBe(Math.round(box!.height));
 
@@ -101,17 +131,14 @@ test.describe('zen garden', () => {
     await page.goto('/');
     await scrollToGarden(page);
     await expect(page.locator('#garden')).toHaveAttribute('data-ready', 'true', {
-      timeout: 15_000,
+      timeout: 30_000,
     });
     const group = page.getByRole('group', { name: 'Season' });
     await expect(group.getByRole('button')).toHaveCount(4);
     await expect(group.locator('[aria-pressed="true"]')).toHaveCount(1);
     const current = await group.locator('[aria-pressed="true"]').getAttribute('data-garden-season');
     const next = current === 'winter' ? 'spring' : 'winter';
-    const shot = () =>
-      page.evaluate(() =>
-        document.querySelector<HTMLCanvasElement>('[data-garden-root] canvas')!.toDataURL()
-      );
+    const shot = () => composite(page);
     const before = await shot();
     await group.locator(`[data-garden-season="${next}"]`).click();
     await expect(group.locator(`[data-garden-season="${next}"]`)).toHaveAttribute(
@@ -126,14 +153,9 @@ test.describe('zen garden', () => {
     await page.goto('/');
     await scrollToGarden(page);
     await expect(page.locator('#garden')).toHaveAttribute('data-ready', 'true', {
-      timeout: 15_000,
+      timeout: 30_000,
     });
-    const sample = () =>
-      page.evaluate(() => {
-        const c = document.querySelector<HTMLCanvasElement>('[data-garden-root] canvas')!;
-        const d = c.getContext('2d')!.getImageData(Math.floor(c.width / 2), 40, 1, 1).data;
-        return d[0] + d[1] + d[2];
-      });
+    const sample = () => composite(page, [0.5, 40]);
     const before = await sample();
     await page.evaluate(() => {
       const root = document.documentElement;
@@ -143,19 +165,115 @@ test.describe('zen garden', () => {
   });
 });
 
+test.describe('zen garden terrain', () => {
+  test('lights the gravel in WebGL2 under the 2D layer', async ({ page }) => {
+    await page.goto('/');
+    await scrollToGarden(page);
+    await expect(page.locator('#garden')).toHaveAttribute('data-ready', 'true', {
+      timeout: 30_000,
+    });
+    await expect(page.locator('[data-garden-root]')).toHaveAttribute('data-terrain', 'webgl2');
+    // the accessible picture is still the first canvas; the GL one is decoration
+    await expect(page.locator('[data-garden-root] canvas').first()).toHaveAttribute('role', 'img');
+    const gl = page.locator('[data-garden-root] canvas.zg-gl');
+    await expect(gl).toHaveCount(1);
+    await expect(gl).toHaveAttribute('aria-hidden', 'true');
+    const box = await page.locator('[data-garden-root]').boundingBox();
+    const glBox = await gl.boundingBox();
+    expect(Math.round(glBox!.width)).toBe(Math.round(box!.width));
+    expect(Math.round(glBox!.height)).toBe(Math.round(box!.height));
+    expect(await paintedRatio(page)).toBeGreaterThan(0.95);
+  });
+
+  test('falls back to the 2D garden without WebGL2', async ({ page }) => {
+    await page.addInitScript(() => {
+      const get = HTMLCanvasElement.prototype.getContext;
+      // @ts-expect-error narrowing the overloads is not needed for this stub
+      HTMLCanvasElement.prototype.getContext = function (type: string, ...rest: unknown[]) {
+        if (type === 'webgl2') return null;
+        return get.call(this, type, ...rest);
+      };
+    });
+    await page.goto('/');
+    await scrollToGarden(page);
+    await expect(page.locator('#garden')).toHaveAttribute('data-ready', 'true', {
+      timeout: 30_000,
+    });
+    await expect(page.locator('[data-garden-root]')).toHaveAttribute('data-terrain', '2d');
+    // the same height field, lit on the CPU into a 2D canvas under the overlay
+    const cpu = page.locator('[data-garden-root] canvas.zg-cpu');
+    await expect(cpu).toHaveCount(1);
+    await expect(cpu).toHaveAttribute('aria-hidden', 'true');
+    await expect(page.locator('[data-garden-root] canvas').first()).toHaveAttribute('role', 'img');
+    // the CPU bake runs in slices after the garden starts
+    await expect.poll(() => paintedRatio(page), { timeout: 30_000 }).toBeGreaterThan(0.95);
+    await expect(page.locator('#garden .zg-label')).toHaveCount(6);
+  });
+
+  test('keeps the static picture until the first CPU-lit frame is ready', async ({ page }) => {
+    await page.addInitScript(() => {
+      const get = HTMLCanvasElement.prototype.getContext;
+      // @ts-expect-error narrowing the overloads is not needed for this stub
+      HTMLCanvasElement.prototype.getContext = function (type: string, ...rest: unknown[]) {
+        if (type === 'webgl2') return null;
+        return get.call(this, type, ...rest);
+      };
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    await page.route(/zen-terrain-cpu/, async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await page.goto('/');
+    await scrollToGarden(page);
+    await expect(page.locator('#garden')).toHaveAttribute('data-ready', 'true', {
+      timeout: 30_000,
+    });
+    // the garden has started, but the CPU chunk is still held back
+    await expect(page.locator('[data-garden-root]')).toHaveClass(/zg-await-terrain/);
+    // light and dark each have a picture; only the one for the current theme is shown
+    await expect(
+      page.locator('[data-garden-root] .zg-fallback').locator('visible=true')
+    ).toHaveCount(1);
+    const opacity = await page
+      .locator('[data-garden-root] canvas')
+      .first()
+      .evaluate((c) => getComputedStyle(c).opacity);
+    expect(Number(opacity)).toBe(0);
+    await expect(page.locator('[data-garden-root] canvas.zg-cpu')).toHaveCount(0);
+    release();
+    await expect(page.locator('[data-garden-root] canvas.zg-cpu')).toHaveCount(1, {
+      timeout: 30_000,
+    });
+    await expect.poll(() => paintedRatio(page), { timeout: 30_000 }).toBeGreaterThan(0.95);
+    await expect(page.locator('[data-garden-root]')).not.toHaveClass(/zg-await-terrain/);
+    // canvases fade in over 0.4s once the hold class is removed
+    await expect
+      .poll(
+        () =>
+          page
+            .locator('[data-garden-root] canvas')
+            .first()
+            .evaluate((c) => Number(getComputedStyle(c).opacity)),
+        { timeout: 10_000 }
+      )
+      .toBeGreaterThan(0.9);
+  });
+});
+
 test.describe('zen garden with reduced motion', () => {
   test('shows a still frame and redraws only on interaction', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto('/');
     await scrollToGarden(page);
     await expect(page.locator('#garden')).toHaveAttribute('data-ready', 'true', {
-      timeout: 15_000,
+      timeout: 30_000,
     });
     expect(await paintedRatio(page)).toBeGreaterThan(0.95);
-    const frame = () =>
-      page.evaluate(() =>
-        document.querySelector<HTMLCanvasElement>('[data-garden-root] canvas')!.toDataURL()
-      );
+    const frame = () => composite(page);
     const a = await frame();
     await page.waitForTimeout(800);
     expect(await frame()).toBe(a);
@@ -171,13 +289,10 @@ test.describe('zen garden with reduced motion', () => {
     await page.goto('/');
     await scrollToGarden(page);
     await expect(page.locator('#garden')).toHaveAttribute('data-ready', 'true', {
-      timeout: 15_000,
+      timeout: 30_000,
     });
     const fig = page.locator('[data-garden-root]');
-    const frame = () =>
-      page.evaluate(() =>
-        document.querySelector<HTMLCanvasElement>('[data-garden-root] canvas')!.toDataURL()
-      );
+    const frame = () => composite(page);
     await page.waitForTimeout(300);
     const a = await frame();
     const b = (await fig.boundingBox())!;

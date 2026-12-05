@@ -1,5 +1,10 @@
+import { createTerrain, type Terrain, type TScene } from './zen-terrain';
+import type { FullscreenCtl } from './zen-garden-fullscreen';
+
 /**
- * Zen garden: a seasonal Japanese garden drawn with plain Canvas 2D.
+ * Zen garden: a seasonal Japanese garden. With WebGL2 the gravel, moss, stones and water are
+ * one lit height field (zen-terrain.ts) and Canvas 2D draws what moves on top; without it the
+ * whole garden is drawn in Canvas 2D.
  * Each moss island is a system (Payments, GraphQL, Kafka, Consumers, MongoDB);
  * lanterns floating down the streams are events. Visitors rake the sand, tap
  * stones to add load, hold one to break it, feed the koi and shake the tree.
@@ -60,6 +65,10 @@ interface Seg {
   path: Path2D;
   A: XY;
   B: XY;
+  C: XY;
+  /** width factor (the three Kafka partition rills are narrow) and half widths along the curve */
+  wk: number;
+  hw: number[];
   poly: (sc: number) => Path2D;
   side: (k: number, sc: number) => Pt[];
 }
@@ -70,6 +79,8 @@ interface Lantern extends XY {
   /** set when hopping to the basin, so replay returns to the right stream */
   via?: 'mongo' | 'cons';
   seg: number;
+  /** offset in its Kafka partition, given on append */
+  off?: number;
   d: number;
   ph: number;
   t: number;
@@ -81,6 +92,18 @@ interface Lantern extends XY {
   ty: number;
   held: number;
   rel: boolean;
+  /** event id (the key), its Kafka partition, distance left to the partition's exit */
+  id: number;
+  p: number;
+  rem: number;
+  /** which consumer in the group owns it, and a fading offset when it changes channel */
+  ow: number;
+  jx: number;
+  jy: number;
+}
+interface Fed {
+  t: number;
+  lat: number[];
 }
 interface Part extends XY {
   k: PKind;
@@ -188,6 +211,21 @@ interface State {
   parked: number;
   redT: number;
   redriving: boolean;
+  /** event ids, ids MongoDB has saved, duplicates it ignored, federated queries joined */
+  seq: number;
+  saved: Set<number>;
+  dupes: number;
+  dupWatch: boolean;
+  fedN: number;
+  feds: Fed[];
+  dupQ: { n: 'pay' | 'gql'; id: number; t: number }[];
+  relC: number[];
+  cGl: number[];
+  /** recent reads by the consumer group: [partition, event id, consumer] */
+  /** next offset per partition */
+  offs: number[];
+  /** [partition, offset, consumer, id] for each read, newest last */
+  relLog: number[][];
 }
 interface Basin extends XY {
   r: number;
@@ -233,6 +271,8 @@ interface MountOpts {
   onStatus?: (text: string) => void;
   onLayout?: (l: Layout) => void;
   onFrame?: (st: State) => void;
+  /** a tap on empty gravel (not a stone, the pond, the lantern or the tree) */
+  onEmptyTap?: () => void;
 }
 interface Engine {
   nodes: Record<NodeId, GNode>;
@@ -401,6 +441,12 @@ export interface GardenText {
   dlq: string;
   dlqShort: string;
   dlqBtn: string;
+  /** full screen: button labels, dialog name, announcements */
+  expand: string;
+  collapse: string;
+  fullTitle: string;
+  fullOn: string;
+  fullOff: string;
   /** status chips */
   retry: string;
   throttled: string;
@@ -421,6 +467,10 @@ export interface GardenText {
   dlqOnCons: string;
   redriveCons: string;
   dlqWaitCons: string;
+  /** design notes shown on hover and focus ({n}, {d}: counts from this simulation) */
+  notes: Record<NodeId, string>;
+  /** said once when MongoDB ignores a retried copy after an outage */
+  idem: string;
 }
 
 export const GARDEN_TEXT_EN: GardenText = {
@@ -470,6 +520,11 @@ export const GARDEN_TEXT_EN: GardenText = {
   dlq: 'Dead-letter queue',
   dlqShort: 'DLQ',
   dlqBtn: '{name}: replay parked events',
+  expand: 'Open the garden full screen',
+  collapse: 'Close full screen',
+  fullTitle: 'Zen garden, full screen',
+  fullOn: 'Full screen. Press Escape or the close button to leave.',
+  fullOff: 'Back to the page.',
   retry: 'retry {n}',
   throttled: 'throttled',
   retrying: 'retrying',
@@ -489,10 +544,21 @@ export const GARDEN_TEXT_EN: GardenText = {
     'The consumers are still down. After several retries, events that cannot be consumed are parked in the dead-letter queue.',
   redriveCons: 'The consumers are back. Replaying {n} parked events from the dead-letter queue.',
   dlqWaitCons: 'The consumers are still down, so parked events stay in the dead-letter queue.',
+  notes: {
+    pay: 'Producer. Each event’s key picks one Kafka partition.',
+    gql: 'Federation: asks 3 subgraphs and joins their answers. In this garden: {n} joined.',
+    kafka: '3 partitions. Order is kept within each one, and they flow in parallel.',
+    cons: 'Consumer group: A reads partitions 0 and 1, B reads partition 2.',
+    mongo: 'Idempotent writes. In this garden: {n} saved, duplicates ignored: {d}.',
+  },
+  idem: 'A retried event reached MongoDB again. Writes are idempotent, so it was saved only once.',
 };
 
-const fill = (tpl: string, name: string | number) =>
-  tpl.replace('{name}', String(name)).replace('{n}', String(name));
+const fill = (tpl: string, name: string | number, d?: number) =>
+  tpl
+    .replace('{name}', String(name))
+    .replace('{n}', String(name))
+    .replace('{d}', String(d ?? 0));
 const STONES: Record<NodeId, StoneDef[]> = {
   pay: [
     [-0.12, -0.08, 0.44, 0.8, '#8f9296'],
@@ -621,6 +687,67 @@ function glowSprite(col: string) {
 function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
   const cvs = root.querySelector('canvas') as HTMLCanvasElement,
     ctx = cvs.getContext('2d')!;
+  // WebGL2 height-field terrain under the 2D canvas; the 2D garden is the fallback
+  // Without WebGL2 (or after losing it) the same height field is lit on the CPU into a 2D canvas.
+  // That code is its own chunk, fetched only then. Until the first CPU-lit frame is on the
+  // canvas, the static WebP stays visible so the old flat 2D board never flashes in.
+  let cpuLoad: Promise<void> | null = null;
+  let awaitingCpu = false;
+  const holdFallback = () => root.classList.add('zg-await-terrain');
+  const releaseFallback = () => {
+    if (!dead) root.classList.remove('zg-await-terrain');
+    start();
+  };
+  const adoptCpu = () =>
+    (cpuLoad ??= import('./zen-terrain-cpu')
+      .then((m) => {
+        const t = dead || TG ? null : m.createCpuTerrain(releaseFallback);
+        if (!t) {
+          awaitingCpu = false;
+          if (W) {
+            build();
+            render();
+          }
+          releaseFallback();
+          return;
+        }
+        TG = t;
+        awaitingCpu = false;
+        cvs.after(t.canvas);
+        root.dataset.terrain = '2d';
+        if (W) {
+          t.resize(W, H, dpr);
+          build();
+          render();
+        }
+      })
+      .catch(() => {
+        awaitingCpu = false;
+        if (!dead && W) {
+          build();
+          render();
+        }
+        releaseFallback();
+      }));
+  let TG: Terrain | null = createTerrain(() => {
+    TG?.canvas.remove();
+    TG = null;
+    cpuLoad = null;
+    root.dataset.terrain = '2d';
+    awaitingCpu = true;
+    holdFallback();
+    void adoptCpu();
+  });
+  if (TG) cvs.after(TG.canvas);
+  root.dataset.terrain = TG ? 'webgl2' : '2d';
+  if (!TG) {
+    awaitingCpu = true;
+    holdFallback();
+    queueMicrotask(() => void adoptCpu());
+  }
+  let koiC: HTMLCanvasElement | null = null,
+    glFull = true,
+    subSprites: StoneSprite[] = [];
   const reduceInit: boolean =
     opts.reduced != null ? opts.reduced : matchMedia('(prefers-reduced-motion: reduce)').matches;
   const onStatus = opts.onStatus || (() => {});
@@ -697,7 +824,30 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
     bridge!: Bridge,
     bushes!: Bush[],
     segs: Seg[] = [],
+    subs: { x: number; y: number; r: number }[] = [],
     rakeW = 28;
+  // Kafka partitions: P0 and P1 go to the first consumer, P2 to the second
+  const NP = 3,
+    exits = [0, 0, 0],
+    laneAvg = [1, 1, 1];
+  const rillOf = (p: number) => (p ? p + 3 : 2);
+  const partOf = (id: number) => (Math.imul(id + 7, 2654435761) >>> 0) % NP;
+  const ownerOf = (p: number) => (p < 2 ? 0 : 1);
+  const laneR = (p: number, a: number) => {
+    const K = nodes.kafka,
+      ri = K.rIn(a);
+    return ri + (K.rOut(a) - ri) * (0.22 + 0.28 * p);
+  };
+  const consAt = (c: number): XY => {
+    const C = nodes.cons,
+      d = STONES.cons[c];
+    return { x: C.x + d[0] * C.r, y: C.y + d[1] * C.r };
+  };
+  const gwAt = (): XY => {
+    const G = nodes.gql,
+      d = STONES.gql[0];
+    return { x: G.x + d[0] * G.r, y: G.y + d[1] * G.r };
+  };
   const GLOW = {
     warm: glowSprite('#ffb04a'),
     cool: glowSprite('#c9dcff'),
@@ -767,6 +917,17 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
     parked: 0,
     redT: 0,
     redriving: false,
+    seq: 0,
+    saved: new Set<number>(),
+    dupes: 0,
+    dupWatch: false,
+    fedN: 0,
+    feds: [],
+    dupQ: [],
+    relC: [0, 0],
+    cGl: [0, 0],
+    offs: [0, 0, 0],
+    relLog: [],
   } as State;
   const ptr = { x: -999, y: -999, vx: 0, vy: 0, t: 0, inside: false };
   let press: Press | null = null,
@@ -874,6 +1035,64 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
       ['kafka', 'cons', 1],
       ['cons', 'pond', -1],
     ];
+    const curve = (
+      f: NodeId,
+      t: NodeId | 'pond',
+      A: XY,
+      C: XY,
+      B: XY,
+      sg: number,
+      wk: number
+    ): Seg => {
+      const pts: XY[] = [],
+        cum = [0],
+        N = 40,
+        path = new Path2D();
+      for (let i = 0; i <= N; i++) {
+        const u = i / N,
+          v = 1 - u;
+        pts.push({
+          x: v * v * A.x + 2 * v * u * C.x + u * u * B.x,
+          y: v * v * A.y + 2 * v * u * C.y + u * u * B.y,
+        });
+        if (i) cum.push(cum[i - 1] + hyp(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+      }
+      path.moveTo(A.x, A.y);
+      path.quadraticCurveTo(C.x, C.y, B.x, B.y);
+      const ph = [sg * 1.7 + pts.length + wk, sg * 2.9 + 1.1, f.length * 0.7, t.length * 1.3],
+        wv = (d: number, k: number) =>
+          1 + 0.22 * Math.sin(d * 0.045 + ph[k]) + 0.14 * Math.sin(d * 0.12 + ph[k + 2]);
+      const side = (k: number, sc: number): Pt[] =>
+        pts.map((p, i) => {
+          const q = pts[Math.min(N, i + 1)],
+            o = pts[Math.max(0, i - 1)],
+            ax = q.x - o.x,
+            ay = q.y - o.y,
+            al = hyp(ax, ay) || 1,
+            d = cum[i],
+            ww = (sw / 2) * wk * wv(d, k) * sc * (k ? -1 : 1);
+          return [p.x - (ay / al) * ww, p.y + (ax / al) * ww];
+        });
+      const poly = (sc: number) => {
+        const L1 = side(0, sc),
+          R1 = side(1, sc),
+          q = new Path2D(),
+          ux = pts[1].x - pts[0].x,
+          uy = pts[1].y - pts[0].y,
+          ul = hyp(ux, uy) || 1,
+          vx = pts[N].x - pts[N - 1].x,
+          vy = pts[N].y - pts[N - 1].y,
+          vl = hyp(vx, vy) || 1;
+        q.moveTo(pts[0].x - (ux / ul) * sw * wk, pts[0].y - (uy / ul) * sw * wk);
+        L1.forEach((p) => q.lineTo(p[0], p[1]));
+        q.lineTo(pts[N].x + (vx / vl) * sw * wk, pts[N].y + (vy / vl) * sw * wk);
+        for (let i = N; i >= 0; i--) q.lineTo(R1[i][0], R1[i][1]);
+        q.closePath();
+        return q;
+      };
+      const hw = cum.map((d) => (sw / 4) * wk * (wv(d, 0) + wv(d, 1)));
+      return { from: f, to: t, pts, cum, len: cum[N], path, A, B, C, wk, hw, poly, side };
+    };
     segs = plan.map(([f, t, sg]): Seg => {
       const a = nodes[f];
       let B: XY;
@@ -901,54 +1120,53 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
           x: (A.x + B.x) / 2 - (dy / l) * L0 * 0.2 * sg,
           y: (A.y + B.y) / 2 + (dx / l) * L0 * 0.2 * sg,
         };
-      const pts: XY[] = [],
-        cum = [0],
-        N = 40,
-        path = new Path2D();
-      for (let i = 0; i <= N; i++) {
-        const u = i / N,
-          v = 1 - u;
-        pts.push({
-          x: v * v * A.x + 2 * v * u * C.x + u * u * B.x,
-          y: v * v * A.y + 2 * v * u * C.y + u * u * B.y,
-        });
-        if (i) cum.push(cum[i - 1] + hyp(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
-      }
-      path.moveTo(A.x, A.y);
-      path.quadraticCurveTo(C.x, C.y, B.x, B.y);
-      const ph = [sg * 1.7 + pts.length, sg * 2.9 + 1.1, f.length * 0.7, t.length * 1.3],
-        wv = (d: number, k: number) =>
-          1 + 0.22 * Math.sin(d * 0.045 + ph[k]) + 0.14 * Math.sin(d * 0.12 + ph[k + 2]);
-      const side = (k: number, sc: number): Pt[] =>
-        pts.map((p, i) => {
-          const q = pts[Math.min(N, i + 1)],
-            o = pts[Math.max(0, i - 1)],
-            ax = q.x - o.x,
-            ay = q.y - o.y,
-            al = hyp(ax, ay) || 1,
-            d = cum[i],
-            ww = (sw / 2) * wv(d, k) * sc * (k ? -1 : 1);
-          return [p.x - (ay / al) * ww, p.y + (ax / al) * ww];
-        });
-      const poly = (sc: number) => {
-        const L1 = side(0, sc),
-          R1 = side(1, sc),
-          q = new Path2D(),
-          ux = pts[1].x - pts[0].x,
-          uy = pts[1].y - pts[0].y,
-          ul = hyp(ux, uy) || 1,
-          vx = pts[N].x - pts[N - 1].x,
-          vy = pts[N].y - pts[N - 1].y,
-          vl = hyp(vx, vy) || 1;
-        q.moveTo(pts[0].x - (ux / ul) * sw, pts[0].y - (uy / ul) * sw);
-        L1.forEach((p) => q.lineTo(p[0], p[1]));
-        q.lineTo(pts[N].x + (vx / vl) * sw, pts[N].y + (vy / vl) * sw);
-        for (let i = N; i >= 0; i--) q.lineTo(R1[i][0], R1[i][1]);
-        q.closePath();
-        return q;
-      };
-      return { from: f, to: t, pts, cum, len: cum[N], path, A, B, poly, side };
+      return curve(f, t, A, C, B, sg, f === 'kafka' ? 0.5 : 1);
     });
+    // Kafka's three partitions leave as three narrow parallel rills. Partition 2 takes the rill
+    // nearest the second consumer, which owns it; the first consumer owns partitions 0 and 1.
+    {
+      const s2 = segs[2],
+        Cn = nodes.cons,
+        dx = s2.B.x - s2.A.x,
+        dy = s2.B.y - s2.A.y,
+        l = hyp(dx, dy) || 1,
+        nx = -dy / l,
+        ny = dx / l,
+        off = sw * 0.95,
+        sB = STONES.cons[1],
+        bx = Cn.x + sB[0] * Cn.r - s2.B.x,
+        by = Cn.y + sB[1] * Cn.r - s2.B.y,
+        sgn = bx * nx + by * ny > 0 ? 1 : -1;
+      for (const o of [-sgn * off, sgn * off]) {
+        const a0 = Math.atan2(s2.A.y + ny * o - K.y, s2.A.x + nx * o - K.x),
+          A = {
+            x: K.x + Math.cos(a0) * (K.rOut(a0) - 2),
+            y: K.y + Math.sin(a0) * (K.rOut(a0) - 2),
+          },
+          b0 = Math.atan2(s2.B.y + ny * o - Cn.y, s2.B.x + nx * o - Cn.x),
+          B = { x: Cn.x + Math.cos(b0) * Cn.r * 0.9, y: Cn.y + Math.sin(b0) * Cn.r * 0.9 },
+          C = { x: s2.C.x + nx * o, y: s2.C.y + ny * o };
+        segs.push(curve('kafka', 'cons', A, C, B, 1, 0.5));
+      }
+    }
+    for (let p = 0; p < NP; p++) {
+      const A = segs[rillOf(p)].A;
+      exits[p] = Math.atan2(A.y - K.y, A.x - K.x);
+      let sum = 0;
+      for (let i = 0; i < 24; i++) sum += laneR(p, (i / 24) * TAU);
+      laneAvg[p] = sum / 24;
+    }
+    // GraphQL federation: three small subgraph stones on the far side from its stream
+    {
+      const G = nodes.gql,
+        da = Math.atan2(segs[1].A.y - G.y, segs[1].A.x - G.x) + PI,
+        m = clamp(S * 0.05, 18, 30);
+      subs = [-0.8, 0, 0.8].map((k) => ({
+        x: clamp(G.x + Math.cos(da + k) * G.r * 1.62, m, W - m),
+        y: clamp(G.y + Math.sin(da + k) * G.r * 1.62, m, H - m),
+        r: Math.max(5, G.r * 0.17),
+      }));
+    }
     const s3 = segs[2],
       s4 = segs[3],
       // portrait: keep the bridge high on the Kafka stream, clear of the stone labels
@@ -961,7 +1179,7 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
       len: Math.max(sw * 3 + 22, S * 0.15),
       w: clamp(S * 0.048, 13, 20),
     };
-    K.exitA = Math.atan2(s3.A.y - K.y, s3.A.x - K.x);
+    K.exitA = exits[0];
     K.r0 = K.r;
   }
   function posAt(sg: Seg, d: number) {
@@ -1938,11 +2156,385 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
     if (window.requestIdleCallback) window.requestIdleCallback(run, { timeout: 400 });
     else setTimeout(run, 30);
   }
-  function build() {
-    const pal = SEASONS[season],
-      r = rnd(11);
+  const c3 = (h: string): [number, number, number] =>
+    rgb(h).map((v) => v / 255) as [number, number, number];
+  function terrainScene(pal: Palette): TScene {
+    const r = rnd(17),
+      K = nodes.kafka,
+      isl = (id: NodeId, seed: number) => {
+        const n = nodes[id],
+          rr = rnd(seed),
+          f1 = rr() * TAU,
+          f2 = rr() * TAU,
+          R0 = id === 'mongo' ? n.r * 1.05 : n.r;
+        return {
+          x: n.x,
+          y: n.y,
+          r:
+            id === 'kafka'
+              ? (a: number) => K.rIn(a) * 0.97
+              : (a: number) => R0 * (1 + 0.07 * Math.sin(3 * a + f1) + 0.04 * Math.sin(5 * a + f2)),
+          h: clamp(n.r * 0.075, 3, 7),
+          seed,
+        };
+      };
+    const stones = [] as TScene['stones'];
+    let sd = 20;
+    for (const id of ids)
+      STONES[id].forEach((d, k) => {
+        const n = nodes[id],
+          a = d[2] * n.r;
+        stones.push({
+          x: n.x + d[0] * n.r,
+          y: n.y + d[1] * n.r,
+          a,
+          b: a * d[3],
+          rot: (r() - 0.5) * 1.2,
+          h: a * (0.62 + r() * 0.25) * (k ? 0.85 : 1.1),
+          col: c3(d[4]).map((v) => v * 1.08) as [number, number, number],
+          seed: sd++,
+          collar: true,
+        });
+      });
+    for (const q of subs)
+      stones.push({
+        x: q.x,
+        y: q.y,
+        a: q.r,
+        b: q.r * 0.78,
+        rot: r() * 3,
+        h: q.r * 0.45,
+        col: [0.6, 0.6, 0.58],
+        seed: sd++,
+        collar: false,
+      });
+    const pebbles = [] as TScene['pebbles'],
+      pcol = ['#8b8780', '#a39f97', '#6f6b65', '#b7b2a9'];
+    for (const sg of segs)
+      for (const sd2 of [sg.side(0, 1.15), sg.side(1, 1.15)])
+        for (let i = 0; i < sd2.length - 1; i++)
+          for (let k = 0; k < 2; k++) {
+            if (r() < 0.45) continue;
+            const q = r() < 0.08 ? 2 : 1;
+            pebbles.push({
+              x: lerp(sd2[i][0], sd2[i + 1][0], r()) + (r() - 0.5) * 2.5,
+              y: lerp(sd2[i][1], sd2[i + 1][1], r()) + (r() - 0.5) * 2.5,
+              rx: (1.2 + r() * 1.4) * q,
+              ry: (0.9 + r() * 0.9) * q,
+              rot: r() * 3,
+              col: c3(pick(r, pcol)),
+              rim: false,
+            });
+          }
+    for (let a = 0; a < TAU; a += 0.06 + r() * 0.08) {
+      if (r() < 0.35) continue;
+      const o = K.rOut(a) + 1.5 + r() * 2.5;
+      pebbles.push({
+        x: K.x + Math.cos(a) * o,
+        y: K.y + Math.sin(a) * o,
+        rx: 1.3 + r() * 1.5,
+        ry: 1 + r(),
+        rot: r() * 3,
+        col: c3(pick(r, pcol)),
+        rim: false,
+      });
+    }
+    const mouthA = Math.atan2((segs[3].B.y - pond.y) / pond.ry, (segs[3].B.x - pond.x) / pond.rx);
+    for (let a = 0; a < TAU; a += 0.08 + r() * 0.12) {
+      if (Math.abs(wrapA(a - mouthA)) < 0.24 || r() < 0.22) continue;
+      const k = 0.99 + r() * 0.07,
+        z = S * (0.006 + r() * 0.01) * (r() < 0.1 ? 1.9 : 1);
+      pebbles.push({
+        x: pond.x + Math.cos(a) * pond.rx * k,
+        y: pond.y + Math.sin(a) * pond.ry * k,
+        rx: z,
+        ry: z * (0.7 + r() * 0.25),
+        rot: r() * 3,
+        col: c3(pick(r, ['#7d7a74', '#8f8b84', '#6a6862', '#9d988f', '#5f5d58'])),
+        rim: true,
+      });
+    }
+    // regions that move every frame: water and the lantern's light
+    const live: number[][] = [];
+    for (const sg of segs) {
+      const b = [W, H, 0, 0];
+      for (const q of sg.pts) {
+        b[0] = Math.min(b[0], q.x - sw);
+        b[1] = Math.min(b[1], q.y - sw);
+        b[2] = Math.max(b[2], q.x + sw);
+        b[3] = Math.max(b[3], q.y + sw);
+      }
+      live.push(b);
+    }
+    // the ring and the gravel around it, which soaks up the overflow when the consumers lag
+    const km = K.outer * 1.65 + 22;
+    live.push([K.x - km, K.y - km, K.x + km, K.y + km]);
+    live.push([
+      pond.x - pond.rx - 4,
+      pond.y - pond.ry - 4,
+      pond.x + pond.rx + 4,
+      pond.y + pond.ry + 4,
+    ]);
+    live.push([basin.x - basin.r, basin.y - basin.r, basin.x + basin.r, basin.y + basin.r]);
+    const prod: number[][] = [];
+    for (const k of [0, 1]) {
+      const P = segs[k].pts;
+      prod.push([P[0].x, P[0].y, P[20].x, P[20].y], [P[20].x, P[20].y, P[40].x, P[40].y]);
+    }
+    return {
+      W,
+      H,
+      S,
+      gap,
+      sw,
+      dark,
+      snow: !!pal.snow,
+      sand: c3(pal.sand),
+      water: pal.water.map(c3),
+      moss: pal.moss.map(c3),
+      bush: pal.bush.map(c3),
+      bloom: pal.particle === 'petal' ? pal.bloom.map(c3) : null,
+      islands: ids.map((id, i) => isl(id, 3 + i)),
+      stones,
+      streams: segs.map((sg) => ({ pts: sg.pts, hw: sg.hw, depth: sw * 0.55 * Math.sqrt(sg.wk) })),
+      ring: { x: K.x, y: K.y, rIn: K.rIn, rOut: K.rOut, lanes: NP },
+      pond,
+      basin,
+      lamp: { x: lant.x, y: lant.y - lant.h * 0.3, h: lant.h },
+      bridge,
+      bushes,
+      pebbles,
+      curb: clamp(S * 0.016, 5, 10),
+      live,
+      prod,
+    };
+  }
+  /** WebGL2 path: the terrain is baked on the GPU; 2D keeps fallen leaves and lily pads. */
+  function buildGL(pal: Palette) {
+    const r = rnd(11);
     GSH = pal.gsh;
     SSH = GSH.replace(/[\d.]+\)$/, (a) => +parseFloat(a) * 0.45 + ')');
+    let g: Ctx;
+    [ground, g] = layer();
+    for (let i = 0; i < (pal.snow ? 0 : pal.particle === 'leaf' ? 6 : 34); i++) {
+      const x = r() * W,
+        y = r() * H;
+      if (inPond(x, y, 1.1)) continue;
+      g.save();
+      g.translate(x, y);
+      g.rotate(r() * TAU);
+      const s = S * (0.008 + r() * 0.008);
+      g.fillStyle = 'rgba(40,30,15,.22)';
+      g.translate(0.8, 1.1);
+      if (pal.particle === 'petal') petalPath(g, s * 1.3);
+      else if (pal.particle === 'maple') maplePath(g, s * 1.3);
+      else leafPath(g, s * 1.6);
+      g.fill();
+      g.translate(-0.8, -1.1);
+      g.fillStyle = rgba(pick(r, pal.pcol), 0.88);
+      if (pal.particle === 'petal') petalPath(g, s * 1.3);
+      else if (pal.particle === 'maple') maplePath(g, s * 1.3);
+      else leafPath(g, s * 1.6);
+      g.fill();
+      g.restore();
+    }
+    treeC = null;
+    tree.tips = [];
+    [over, g] = layer();
+    g.save();
+    g.beginPath();
+    g.ellipse(pond.x, pond.y, pond.rx, pond.ry, 0, 0, TAU);
+    g.clip();
+    if (pal.pads)
+      for (let i = 0; i < 6; i++) {
+        const a = r() * TAU,
+          d = 0.45 + r() * 0.4,
+          x = pond.x + Math.cos(a) * pond.rx * d,
+          y = pond.y + Math.sin(a) * pond.ry * d;
+        if (hyp(x - nodes.mongo.x, y - nodes.mongo.y) < nodes.mongo.r * 1.6) continue;
+        const s = S * (0.018 + r() * 0.014),
+          rot = r() * TAU;
+        g.fillStyle = 'rgba(5,25,20,.3)';
+        g.beginPath();
+        g.arc(x + 1.5, y + 2, s, rot + 0.3, rot + TAU - 0.3);
+        g.lineTo(x + 1.5, y + 2);
+        g.fill();
+        const pg = g.createRadialGradient(x - s * 0.3, y - s * 0.3, 0, x, y, s);
+        pg.addColorStop(0, '#6aa64c');
+        pg.addColorStop(1, '#3f7a30');
+        g.fillStyle = pg;
+        g.beginPath();
+        g.arc(x, y, s, rot + 0.3, rot + TAU - 0.3);
+        g.lineTo(x, y);
+        g.fill();
+        g.strokeStyle = 'rgba(30,60,20,.5)';
+        g.lineWidth = 0.6;
+        for (let k = 0; k < 7; k++) {
+          const aa = rot + 0.5 + (k / 7) * (TAU - 1);
+          g.beginPath();
+          g.moveTo(x, y);
+          g.lineTo(x + Math.cos(aa) * s * 0.9, y + Math.sin(aa) * s * 0.9);
+          g.stroke();
+        }
+        if (pal.pads === 2 && i % 2 === 0) {
+          for (let k = 0; k < 6; k++) {
+            g.save();
+            g.translate(x + s * 0.2, y - s * 0.1);
+            g.rotate((k / 6) * TAU);
+            g.fillStyle = k % 2 ? '#f6b9cf' : '#fbe1ea';
+            g.beginPath();
+            g.ellipse(s * 0.32, 0, s * 0.34, s * 0.16, 0, 0, TAU);
+            g.fill();
+            g.restore();
+          }
+          g.fillStyle = '#f2c94c';
+          g.beginPath();
+          g.arc(x + s * 0.2, y - s * 0.1, s * 0.13, 0, TAU);
+          g.fill();
+        }
+      }
+    g.restore();
+    if (dark) {
+      tint(ground, '#5d679c', true);
+      tint(over, '#5d679c', true);
+    }
+    koiC = mk(pond.rx * 2 + 4, pond.ry * 2 + 4);
+    TG!.build(terrainScene(pal));
+    glFull = true;
+    scheduleTree();
+  }
+  /**
+   * 2D fallback only: the same large-scale light as the WebGL bake, at 1/6 scale. The wall and
+   * the foliage over it shade the sun side, light falls off away from the sun and toward the
+   * corners, and the gravel drifts in tone, so the scene reads as a place rather than a board.
+   */
+  function macroLight(g: Ctx) {
+    const f = 6,
+      cw = Math.ceil(W / f),
+      ch = Math.ceil(H / f),
+      c = document.createElement('canvas');
+    c.width = cw;
+    c.height = ch;
+    const x = c.getContext('2d');
+    if (!x) return;
+    const im = x.createImageData(cw, ch),
+      d = im.data,
+      [ax, ay] = [-0.78, -0.62], // the same sun as the stone sprites' shadows, day and night
+      ln = hyp(ax, ay),
+      lx = ax / ln,
+      ly = ay / ln,
+      tn = Math.tan(0.44),
+      S0 = Math.min(W, H),
+      // things that stand above the gravel: [x, y, radius, height] (stones, lantern, shrubs)
+      objs: number[][] = [];
+    for (const id of ['pay', 'gql', 'kafka', 'cons'] as const)
+      for (const q of STONES[id]) {
+        const n = nodes[id],
+          rd = q[2] * n.r;
+        objs.push([n.x + q[0] * n.r, n.y + q[1] * n.r, rd * 1.05, rd * 0.62]);
+      }
+    objs.push([lant.x, lant.y, lant.h * 0.3, lant.h * 0.5]);
+    for (const b of bushes) objs.push([b.x, b.y, b.r, b.r * 0.5]);
+    const isl = (['pay', 'gql', 'kafka', 'cons'] as const).map((id) => nodes[id]),
+      hobj = (o: number[], x: number, y: number) => {
+        const d = hyp(x - o[0], y - o[1]) / o[2];
+        return d >= 1 ? 0 : o[3] * Math.sqrt(1 - d * d);
+      },
+      cast = (px: number, py: number) => {
+        let sh = 0;
+        for (const o of objs) {
+          const reach = o[2] + o[3] / tn;
+          if (hyp(px - o[0], py - o[1]) > reach || hyp(px - o[0], py - o[1]) < o[2] * 0.9) continue;
+          for (let i = 1; i <= 8; i++) {
+            const t = (i / 8) * (o[3] / tn),
+              h = hobj(o, px + lx * t, py + ly * t);
+            if (h > t * tn) {
+              sh = Math.max(sh, 1 - (i / 8) * 0.55);
+              break;
+            }
+          }
+        }
+        return sh;
+      },
+      hs = (i: number, j: number) => {
+        const v = Math.sin(i * 127.1 + j * 311.7) * 43758.5453;
+        return v - Math.floor(v);
+      },
+      vn = (px: number, py: number) => {
+        const i = Math.floor(px),
+          j = Math.floor(py);
+        let u = px - i,
+          v = py - j;
+        u = u * u * (3 - 2 * u);
+        v = v * v * (3 - 2 * v);
+        const a = hs(i, j) + (hs(i + 1, j) - hs(i, j)) * u,
+          b = hs(i, j + 1) + (hs(i + 1, j + 1) - hs(i, j + 1)) * u;
+        return a + (b - a) * v;
+      },
+      sm = (a: number, b: number, v: number) => {
+        const t = clamp((v - a) / (b - a), 0, 1);
+        return t * t * (3 - 2 * t);
+      };
+    for (let j = 0; j < ch; j++)
+      for (let i = 0; i < cw; i++) {
+        const px = (i + 0.5) * f,
+          py = (j + 0.5) * f;
+        let t = 1e5;
+        if (ly < -0.01) t = Math.min(t, py / -ly);
+        if (lx < -0.01) t = Math.min(t, px / -lx);
+        if (lx > 0.01) t = Math.min(t, (W - px) / lx);
+        const fol = sm(
+            0.45,
+            0.66,
+            vn((px + lx * t) * 0.016, (py + ly * t) * 0.016) * 0.7 + vn(px * 0.05, py * 0.05) * 0.3
+          ),
+          wh = S0 * (0.028 + fol * 0.075),
+          // contact darkening where an island meets the gravel
+          ao = Math.max(
+            0,
+            ...isl.map((n) => 0.26 * (1 - sm(n.r * 1.0, n.r * 1.3, hyp(px - n.x, py - n.y))))
+          ),
+          shade = Math.min(
+            0.7,
+            sm(-S0 * 0.01, S0 * 0.01, wh - t * tn) * (0.8 - fol * 0.18) * 0.5 +
+              cast(px, py) * 0.6 +
+              ao
+          ),
+          cx = px / W - 0.5,
+          cy = py / H - 0.5,
+          m =
+            (1 - shade) *
+            (1 + 0.14 * (cx * lx + cy * ly)) *
+            (1 - 0.16 * sm(0.38, 0.85, hyp(cx, cy * 0.85))) *
+            (0.95 + 0.07 * vn(px * 0.006 + 3.1, py * 0.006)),
+          k = (Math.min(1.1, m) / 1.1) * 255,
+          o = (j * cw + i) * 4;
+        // shade is lit by the sky only, so it is a little cooler
+        d[o] = k * (1 - shade * 0.12);
+        d[o + 1] = k * (1 - shade * 0.06);
+        d[o + 2] = k;
+        d[o + 3] = 255;
+      }
+    x.putImageData(im, 0, 0);
+    g.save();
+    g.globalCompositeOperation = 'multiply';
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(c, 0, 0, W, H);
+    g.restore();
+  }
+  function build() {
+    if (awaitingCpu && !TG) return;
+    const pal = SEASONS[season],
+      r = rnd(11);
+    if (TG) {
+      buildGL(pal);
+      return;
+    }
+    koiC = null;
+    // without the lit heightfield, give each groove a deeper shadow side to carry the relief
+    GSH = pal.gsh.replace(/[\d.]+\)$/, (a) => Math.min(0.5, parseFloat(a) * 1.75) + ')');
+    SSH = GSH.replace(/[\d.]+\)$/, (a) => +parseFloat(a) * 0.55 + ')');
     let g: Ctx;
     [sandBase, g] = layer();
     g.fillStyle = pal.sand;
@@ -1984,7 +2576,7 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
       }
       // depth: a soft shadow on the far wall, a crisp edge, then a darker trough
       g.save();
-      g.lineWidth = 2.6 * dep;
+      g.lineWidth = 3.2 * dep;
       g.translate(0, -1);
       g.strokeStyle = SSH;
       g.stroke(lines);
@@ -2250,11 +2842,7 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
       g.lineWidth = bw * 0.5;
       g.strokeRect(bw * 0.4, bw * 0.4, W - bw * 0.8, H - bw * 0.8);
     }
-    const vg = g.createRadialGradient(W / 2, H / 2, S * 0.4, W / 2, H / 2, hyp(W, H) * 0.62);
-    vg.addColorStop(0, 'rgba(0,0,0,0)');
-    vg.addColorStop(1, 'rgba(40,28,10,.18)');
-    g.fillStyle = vg;
-    g.fillRect(0, 0, W, H);
+    macroLight(g);
 
     [over, g] = layer();
     g.save();
@@ -2334,8 +2922,10 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
         sp: stoneSprite(s[2] * nodes[id].r, s[3], s[4], ss++, pal.snow),
       }));
 
+    subSprites = subs.map((q, i) => stoneSprite(q.r, 0.8, '#8d8f90', 70 + i, pal.snow));
     RHI = dark ? 'rgba(200,210,255,.22)' : GHI;
     if (dark) {
+      for (const sp of subSprites) tint(sp.c, '#5d679c', true);
       tint(ground);
       tint(sandBase);
       tint(over, null, true);
@@ -2645,9 +3235,13 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
   }
 
   /* ---------------- events (floating lanterns) ---------------- */
-  function spawnLantern(n: GNode) {
+  // Each event has an id (its key). The key picks one of Kafka's partitions, so every copy of an
+  // event, retries included, lands in the same partition and keeps its place in that order.
+  function spawnLantern(n: GNode, id?: number) {
     if (st.lan.length > 80) return;
-    const si = n.id === 'pay' ? 0 : 1;
+    const si = n.id === 'pay' ? 0 : 1,
+      dup = id != null;
+    if (id == null) id = ++st.seq;
     st.lan.push({
       s: 'flow',
       seg: si,
@@ -2664,18 +3258,36 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
       ty: 0,
       held: 0,
       rel: false,
+      id,
+      p: partOf(id),
+      rem: 0,
+      ow: 0,
+      jx: 0,
+      jy: 0,
     });
+    // at-least-once delivery: now and then the producer misses Kafka's ack and sends again
+    if (!dup && id % 12 === 7) st.dupQ.push({ n: n.id as 'pay' | 'gql', id, t: 0.35 });
+  }
+  /** GraphQL federation: the gateway asks three subgraphs and sends one event once all answer. */
+  function fanOut() {
+    if (st.feds.length < 8) st.feds.push({ t: 0, lat: [0, 1, 2].map(() => 0.3 + R() * 0.45) });
+  }
+  function emit(n: GNode) {
+    if (n.id === 'gql') fanOut();
+    else spawnLantern(n);
   }
   const blocked = (sg: Seg) => (sg.to === 'pond' ? nodes.mongo.down > 0 : nodes[sg.to].down > 0);
+  const ease = (u: number) => (u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2);
   function stepLanterns(dt: number) {
     const sp = clamp(S * 0.11, 26, 60) * (1 + 0.7 * st.load),
       K = nodes.kafka,
       C = nodes.cons,
+      G = nodes.gql,
       gapL = clamp(S * 0.028, 7, 14);
     st.emitT -= dt;
     if (st.emitT <= 0) {
-      const n = st.emitI++ % 2 ? nodes.gql : nodes.pay;
-      if (!n.down) spawnLantern(n);
+      const n = st.emitI++ % 2 ? G : nodes.pay;
+      if (!n.down) emit(n);
       // backpressure: while Kafka's buffer is nearly full, the producers send more slowly
       st.emitT = (1.15 / (1 + st.load * 0.8)) * (st.bp ? 2.6 : 1);
     }
@@ -2684,27 +3296,57 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
       if (n.pending > 0 && !n.down) {
         n.pt = (n.pt || 0) - dt;
         if (n.pt <= 0) {
-          spawnLantern(n);
+          emit(n);
           n.pending--;
           n.pt = st.bp ? 0.5 : 0.16;
         }
       }
     }
-    for (let si = 0; si < 4; si++) {
+    for (let i = st.dupQ.length - 1; i >= 0; i--) {
+      const q = st.dupQ[i];
+      q.t -= dt;
+      if (q.t <= 0 && !nodes[q.n].down) {
+        st.dupQ.splice(i, 1);
+        spawnLantern(nodes[q.n], q.id);
+      }
+    }
+    if (!G.down)
+      for (let i = st.feds.length - 1; i >= 0; i--) {
+        const f = st.feds[i];
+        f.t += dt;
+        if (f.t >= 2 * Math.max(...f.lat)) {
+          st.feds.splice(i, 1);
+          st.fedN++;
+          G.glint = Math.max(G.glint, 0.7);
+          spawnLantern(G);
+        }
+      }
+    for (let si = 0; si < segs.length; si++) {
       const sg = segs[si],
         bl = blocked(sg),
         list = st.lan.filter((l) => l.s === 'flow' && l.seg === si).sort((a, b) => b.d - a.d);
       let cap = bl ? sg.len : Infinity;
       for (const l of list) {
-        l.d = Math.min(l.d + sp * dt, cap);
+        l.d = Math.min(l.d + sp * (sg.wk < 1 ? 0.85 : 1) * dt, cap);
         if (bl) cap = l.d - gapL;
-        const p = posAt(sg, l.d);
-        l.x = p.x;
-        l.y = p.y;
+        const p = posAt(sg, l.d),
+          k = Math.exp(-dt * 7);
+        l.jx *= k;
+        l.jy *= k;
+        l.x = p.x + l.jx;
+        l.y = p.y + l.jy;
         if (!bl && l.d >= sg.len) {
           if (sg.to === 'kafka') {
+            // append to the tail of its partition: order is kept inside each partition
+            const a0 = Math.atan2(l.y - K.y, l.x - K.x);
+            let rem = ((((exits[l.p] - a0) % TAU) + TAU) % TAU) * laneAvg[l.p],
+              tail = -1;
+            for (const o of st.lan)
+              if (o.s === 'orbit' && o.p === l.p) tail = Math.max(tail, o.rem);
+            if (tail >= 0 && rem < tail + gapL) rem = tail + gapL;
             l.s = 'orbit';
-            l.ang = Math.atan2(l.y - K.y, l.x - K.x);
+            l.rem = rem;
+            l.off = st.offs[l.p]++;
             l.held = 0;
             l.rel = false;
             addRip(l.x, l.y, 1, sw * 1.2);
@@ -2729,47 +3371,65 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
       }
     }
     const orb = st.lan.filter((l) => l.s === 'orbit');
+    const lanes: Lantern[][] = [[], [], []];
+    for (const l of orb) lanes[l.p].push(l);
+    for (const ln of lanes) ln.sort((a, b) => a.rem - b.rem);
     if (!K.down) {
-      const w = (sp / (K.r + sw * 1.4)) * 0.85,
-        minA = gapL / (K.r + sw * 1.4);
-      orb.sort((a, b) => a.ang - b.ang);
-      for (let i = 0; i < orb.length; i++) {
-        const l = orb[i],
-          nx = orb[(i + 1) % orb.length];
-        let d = wrapA(nx.ang - l.ang);
-        if (d < 0) d += TAU;
-        l.ang += (orb.length > 1 && d < minA ? w * 0.35 : w) * dt;
-        l.held += dt;
-      }
-      if (!C.down) {
-        st.relT -= dt;
-        if (st.relT <= 0) {
-          let o: Lantern | null = null;
-          for (const l of orb) if (!l.rel && l.held > 0.6 && (!o || l.held > o.held)) o = l;
-          if (o) o.rel = true;
-          // consumers catching up on lag read at full speed
-          st.relT = (0.62 / (1 + st.load * 1.6)) * (st.lagHi ? 0.3 : 1);
+      // each partition is a queue gliding toward its own exit; partitions move in parallel
+      for (const ln of lanes) {
+        let lim = 0;
+        for (const l of ln) {
+          l.rem = Math.max(lim, l.rem - sp * 0.95 * dt);
+          lim = l.rem + gapL;
+          l.held += dt;
         }
       }
+      // the consumer group: consumer 0 reads partitions 0 and 1, consumer 1 reads partition 2
+      if (!C.down)
+        for (let c = 0; c < 2; c++) {
+          st.relC[c] -= dt;
+          if (st.relC[c] > 0) continue;
+          let o: Lantern | null = null;
+          for (let p = 0; p < NP; p++) {
+            const h = lanes[p][0];
+            if (ownerOf(p) === c && h && h.rem <= 0.5 && (!o || h.rem < o.rem)) o = h;
+          }
+          if (!o) {
+            st.relC[c] = 0;
+            continue;
+          }
+          const sg = segs[rillOf(o.p)];
+          o.s = 'flow';
+          o.seg = rillOf(o.p);
+          o.d = 0;
+          o.ow = c;
+          o.jx = o.x - sg.A.x;
+          o.jy = o.y - sg.A.y;
+          lanes[o.p].shift();
+          st.relLog.push([o.p, o.off ?? -1, c, o.id]);
+          if (st.relLog.length > 200) st.relLog.shift();
+          // consumers catching up on lag read at full speed
+          st.relC[c] = (0.62 / (1 + st.load * 1.6)) * (st.lagHi ? 0.3 : 1) * 1.6;
+        }
     }
-    for (const l of orb) {
-      const rm = K.rMid(l.ang);
-      l.x = K.x + Math.cos(l.ang) * rm;
-      l.y = K.y + Math.sin(l.ang) * rm;
-      if (l.rel && !C.down && Math.abs(wrapA(l.ang - K.exitA)) < 0.12) {
-        l.s = 'flow';
-        l.seg = 2;
-        l.d = 0;
+    const fk = Math.min(1, dt * 12);
+    for (const ln of lanes)
+      for (const l of ln) {
+        const a = exits[l.p] - l.rem / laneAvg[l.p],
+          r = laneR(l.p, a);
+        l.ang = a;
+        l.x += (K.x + Math.cos(a) * r - l.x) * fk;
+        l.y += (K.y + Math.sin(a) * r - l.y) * fk;
       }
-    }
-    systems(dt, orb.length);
+    systems(dt, orb.filter((l) => l.s === 'orbit').length);
+    for (let c = 0; c < 2; c++) st.cGl[c] = Math.max(0, st.cGl[c] - dt * 2);
     for (let i = st.lan.length - 1; i >= 0; i--) {
       const l = st.lan[i];
       if (l.s === 'dlq' || l.s === 'redrive') {
-        // a short hop through the air, to the basin or back to the consumers' stream
+        // a short hop through the air, to the basin or back to the stream it came from
         l.t += dt / l.dur;
         const u = Math.min(1, l.t),
-          e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2,
+          e = ease(u),
           lift = Math.sin(u * PI) * S * 0.05;
         l.x = lerp(l.fx, l.tx, e);
         l.y = lerp(l.fy, l.ty, e) - lift;
@@ -2780,23 +3440,37 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
             addRip(l.x, l.y, 1, basin.r * 0.8);
           } else {
             l.s = 'flow';
-            l.seg = l.via === 'cons' ? 2 : 3;
+            l.seg = l.via === 'cons' ? rillOf(l.p) : 3;
             l.d = 0;
+            l.jx = l.jy = 0;
           }
         }
       } else if (l.s === 'park') {
         l.x = l.tx + Math.sin(st.t * 1.3 + l.ph) * 0.8;
         l.y = l.ty + Math.cos(st.t * 1.1 + l.ph) * 0.6;
       } else if (l.s === 'proc') {
-        l.t += dt / 0.4;
-        const e = l.t < 0.5 ? 2 * l.t * l.t : 1 - Math.pow(-2 * l.t + 2, 2) / 2;
-        l.x = lerp(l.fx, segs[3].A.x, e);
-        l.y = lerp(l.fy, segs[3].A.y, e);
-        if (l.t >= 1) {
+        // hop to the consumer that owns the partition, handle it there, then on to MongoDB
+        l.t += dt;
+        const cs = consAt(l.ow),
+          A3 = segs[3].A;
+        if (l.t < 0.35) {
+          const e = ease(l.t / 0.35);
+          l.x = lerp(l.fx, cs.x, e);
+          l.y = lerp(l.fy, cs.y, e) - Math.sin((l.t / 0.35) * PI) * 4;
+        } else if (l.t < 0.55) {
+          l.x = cs.x;
+          l.y = cs.y;
+          st.cGl[l.ow] = 1;
+          C.glint = Math.max(C.glint, 0.5);
+        } else if (l.t < 0.9) {
+          const e = ease((l.t - 0.55) / 0.35);
+          l.x = lerp(cs.x, A3.x, e);
+          l.y = lerp(cs.y, A3.y, e) - Math.sin(((l.t - 0.55) / 0.35) * PI) * 4;
+        } else {
           l.s = 'flow';
           l.seg = 3;
           l.d = 0;
-          C.glint = 1;
+          l.jx = l.jy = 0;
         }
       } else if (l.s === 'pond') {
         l.t += dt / l.dur;
@@ -2807,22 +3481,64 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
         l.y = (1 - u) * (1 - u) * l.fy + 2 * (1 - u) * u * cy + u * u * l.ty;
         if (l.t >= 1) {
           st.lan.splice(i, 1);
-          st.stored++;
-          nodes.mongo.glint = 1;
-          addRip(l.x, l.y, 1, sw * 1.4);
-          for (let k = 0; k < 3; k++)
-            st.sparks.push({
-              x: l.x,
-              y: l.y,
-              vx: (R() - 0.5) * 30,
-              vy: -20 - R() * 30,
-              a: 0,
-              life: 0.9,
-              c: '#ffd27a',
-            });
+          if (st.saved.has(l.id)) {
+            // idempotent write: this event is already saved, so the copy changes nothing
+            st.dupes++;
+            addRip(l.x, l.y, 1, sw * 0.9, 1.2);
+            for (let k = 0; k < 3; k++)
+              st.sparks.push({
+                x: l.x,
+                y: l.y,
+                vx: (R() - 0.5) * 16,
+                vy: -8 - R() * 10,
+                a: 0,
+                life: 0.7,
+                c: '#d9dee2',
+              });
+            if (st.dupWatch && !nodes.mongo.down && !quiet) {
+              st.dupWatch = false;
+              say(T.idem);
+            }
+          } else {
+            st.saved.add(l.id);
+            st.stored++;
+            nodes.mongo.glint = 1;
+            addRip(l.x, l.y, 1, sw * 1.4);
+            for (let k = 0; k < 3; k++)
+              st.sparks.push({
+                x: l.x,
+                y: l.y,
+                vx: (R() - 0.5) * 30,
+                vy: -20 - R() * 30,
+                a: 0,
+                life: 0.9,
+                c: '#ffd27a',
+              });
+          }
         }
       }
     }
+  }
+  /** MongoDB fails mid-write: the write lands but the ack is lost, so the consumer retries it. */
+  function lostAcks() {
+    const s3 = segs[3];
+    let front: Lantern | null = null;
+    for (const l of st.lan)
+      if (l.s === 'flow' && l.seg === 3 && (!front || l.d > front.d)) front = l;
+    const hit = st.lan.filter((l) => l.s === 'pond');
+    if (front) hit.push(front);
+    for (const l of hit) {
+      if (!st.saved.has(l.id)) {
+        st.saved.add(l.id);
+        st.stored++;
+      }
+      l.s = 'flow';
+      l.seg = 3;
+      l.d = 0;
+      l.jx = l.x - s3.A.x;
+      l.jy = l.y - s3.A.y;
+    }
+    st.dupWatch = true;
   }
   /** Lag, backpressure, retries with backoff, and the dead-letter queue. */
   const backoff = (n: number) => Math.min(2, 0.4 * Math.pow(2, n));
@@ -2902,7 +3618,8 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
           let o: Lantern | null = null;
           for (const l of st.lan) if (l.s === 'orbit' && (!o || l.held > o.held)) o = l;
           if (!o)
-            for (const l of st.lan) if (l.s === 'flow' && l.seg === 2 && (!o || l.d > o.d)) o = l;
+            for (const l of st.lan)
+              if (l.s === 'flow' && segs[l.seg].to === 'cons' && (!o || l.d > o.d)) o = l;
           return o;
         }, 'cons');
     } else st.dRetryN = st.dRetryT = 0;
@@ -2944,7 +3661,7 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
           const o = st.lan.find((l) => l.s === 'park');
           if (o) {
             st.parked--;
-            const sg = o.via === 'cons' ? s2 : s3;
+            const sg = o.via === 'cons' ? segs[rillOf(o.p)] : s3;
             o.s = 'redrive';
             o.t = 0;
             o.fx = o.x;
@@ -2967,25 +3684,70 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
     st.redT = 0;
     st.dlqT = 0;
   }
+  // tōrō-nagashi seen from above; the band is the colour of the event's Kafka partition
+  const PART = ['#c53a2b', '#2f5f8f', '#b07a14'];
   function drawLantern(g: Ctx, l: Lantern) {
-    const sz = clamp(S * 0.018, 4.5, 8),
-      bob = Math.sin(st.t * 2.2 + l.ph) * 0.12,
+    // a tōrō-nagashi from above: a small paper box on a thin wooden float, turning slowly as it
+    // drifts, lit from inside; by day it is mostly paper, at night a soft pool of candle light.
+    // The paper carries only a faint wash of its partition's colour.
+    const sz = clamp(S * 0.012, 3.5, 6) * (dark ? 1 : 0.78),
+      yaw = l.ph * 1.7 + st.t * 0.12 + Math.sin(st.t * 0.9 + l.ph) * 0.15,
       x = l.x,
-      y = l.y + Math.sin(st.t * 1.7 + l.ph) * 0.6,
-      c = Math.cos(bob),
-      s = Math.sin(bob);
+      y = l.y + Math.sin(st.t * 1.7 + l.ph) * 0.5,
+      c = Math.cos(yaw),
+      s = Math.sin(yaw),
+      air = l.s === 'dlq' || l.s === 'redrive' || l.s === 'proc',
+      fl = 0.85 + 0.15 * Math.sin(st.t * 9 + l.ph * 3),
+      a0 = l.s === 'pond' ? 1 - Math.max(0, (l.t - 0.65) / 0.35) : 1;
+    g.globalAlpha = a0;
+    if (!air) {
+      // candle light on the water (stretched toward the viewer, like a reflection)
+      g.setTransform(dpr, 0, 0, dpr * 1.3, dpr * x, dpr * (y + sz * 0.4));
+      const r = sz * (dark ? 3 : 1.8),
+        gr = g.createRadialGradient(0, 0, 0, 0, 0, r);
+      gr.addColorStop(0, `rgba(255,190,105,${(dark ? 0.42 : 0.12) * fl})`);
+      gr.addColorStop(0.5, `rgba(255,190,105,${(dark ? 0.14 : 0.04) * fl})`);
+      gr.addColorStop(1, 'rgba(255,190,105,0)');
+      g.fillStyle = gr;
+      g.beginPath();
+      g.arc(0, 0, r, 0, TAU);
+      g.fill();
+    }
     g.setTransform(dpr * c, dpr * s, -dpr * s, dpr * c, dpr * x, dpr * y);
-    g.globalAlpha = l.s === 'pond' ? 1 - Math.max(0, (l.t - 0.65) / 0.35) : 1;
-    g.fillStyle = 'rgba(5,25,35,.3)';
-    g.fillRect(-sz / 2 + 1.5, -sz / 2 + 2, sz, sz);
-    g.fillStyle = '#fbf0d6';
-    g.fillRect(-sz / 2, -sz / 2, sz, sz);
-    g.fillStyle = '#c53a2b';
-    g.fillRect(-sz / 2, -sz / 2, sz, sz * 0.28);
-    g.fillRect(-sz / 2, sz * 0.32, sz, sz * 0.18);
-    g.fillStyle = dark ? '#fff1b8' : '#ffc95e';
-    g.beginPath();
-    g.arc(0, sz * 0.05, sz * 0.2, 0, TAU);
+    const o = air ? 2.2 : 0.8,
+      h = sz / 2,
+      box = (e: number) => {
+        g.beginPath();
+        if (g.roundRect)
+          g.roundRect(-h - e, -h - e, sz + e * 2, sz + e * 2, sz * (dark ? 0.2 : 0.34) + e * 0.45);
+        else g.rect(-h - e, -h - e, sz + e * 2, sz + e * 2);
+      };
+    // a soft shadow (two passes, so its edge is blurred)
+    g.fillStyle = air ? 'rgba(20,15,5,.07)' : 'rgba(0,18,28,.09)';
+    g.save();
+    g.translate(o, o * 1.3);
+    box(dark ? 1.1 : 1.8);
+    g.fill();
+    box(dark ? 0.2 : 0.9);
+    g.fill();
+    box(0);
+    g.fill();
+    g.restore();
+    // thin wooden float, barely wider than the box
+    g.fillStyle = dark ? 'rgba(60,40,24,.55)' : 'rgba(96,70,46,.5)';
+    box(dark ? 0.45 : 0.6);
+    g.fill();
+    // paper lit from inside
+    const pg = g.createRadialGradient(0, 0, 0, 0, 0, h * 1.4),
+      tint = PART[l.p] || PART[0];
+    pg.addColorStop(0, dark ? '#fff1c8' : 'rgba(250,240,214,.92)');
+    pg.addColorStop(0.5, dark ? `rgba(250,206,132,${fl})` : 'rgba(232,214,176,.88)');
+    pg.addColorStop(1, rgba(tint, dark ? 0.45 : 0.42));
+    g.fillStyle = dark ? '#dcae66' : 'rgba(205,184,142,.8)';
+    box(0);
+    g.fill();
+    g.fillStyle = pg;
+    box(0);
     g.fill();
     g.globalAlpha = 1;
   }
@@ -3242,6 +4004,7 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
   function failNode(n: GNode) {
     if (n.down) return;
     n.down = 3.8;
+    if (n.id === 'mongo') lostAcks();
     n.wob = 0;
     haptic([12, 40, 12]);
     say(FAIL[n.id][0]);
@@ -3354,6 +4117,8 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
     const l = strokePts[strokePts.length - 1];
     if (l && hyp(x - l.x, y - l.y) < 3) return;
     strokePts.push({ x, y });
+    // GL: the five tines are stamped into a distance field, so furrows follow the path exactly
+    if (TG && l) TG.stroke(l, { x, y });
     if (strokePts.length > 240) {
       commitRake();
       strokePts.push(l, { x, y });
@@ -3361,6 +4126,7 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
     renderActive();
   }
   function renderActive() {
+    if (TG) return;
     const g = activeG,
       P = strokePts;
     g.setTransform(1, 0, 0, 1, 0, 0);
@@ -3420,6 +4186,11 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
   }
   const strokes: { pts: XY[]; t: number }[] = [];
   function commitRake() {
+    if (TG) {
+      if (strokePts.length > 1) st.lastRake = st.t;
+      strokePts.length = 0;
+      return;
+    }
     if (strokePts.length > 1) {
       strokes.push({ pts: strokePts.slice(), t: st.t });
       if (strokes.length > 40) strokes.shift();
@@ -3551,6 +4322,7 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
       else {
         addRip(p.x0, p.y0, 0, S * 0.07, 1.2);
         burstScatter(p.x0, p.y0);
+        opts.onEmptyTap?.();
       }
     }
     if (reduce) render();
@@ -3636,7 +4408,7 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
       }
     }
     st.fadeT = (st.fadeT || 0) + dt;
-    if (st.fadeT > 0.5) {
+    if (st.fadeT > 0.5 && !TG) {
       st.fadeT = 0;
       if (st.t - st.lastRake > 40) {
         if (st.t - st.lastRake < 41) {
@@ -3654,17 +4426,21 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
   }
 
   function render() {
+    if (awaitingCpu && !TG) return;
     const g = ctx,
       t = st.t,
       pal = SEASONS[season];
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.globalAlpha = 1;
     g.globalCompositeOperation = 'source-over';
-    g.drawImage(ground, 0, 0, W, H);
-    if (reduce || st.t - st.lastRake < 41) g.drawImage(rake, 0, 0, W, H);
-    if (strokePts.length > 1) g.drawImage(active, 0, 0, W, H);
+    if (TG) {
+      g.clearRect(0, 0, W, H);
+      g.drawImage(ground, 0, 0, W, H);
+    } else g.drawImage(ground, 0, 0, W, H);
+    if (!TG && (reduce || st.t - st.lastRake < 41)) g.drawImage(rake, 0, 0, W, H);
+    if (!TG && strokePts.length > 1) g.drawImage(active, 0, 0, W, H);
     // the yukimi lantern's light falls on the gravel around it
-    if (st.lanternOn) {
+    if (!TG && st.lanternOn) {
       const fl = 0.92 + 0.05 * Math.sin(t * 13) + 0.03 * Math.sin(t * 7.3),
         lr = lant.h * 1.1;
       g.save();
@@ -3685,10 +4461,12 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
       }
       g.globalAlpha = 1;
     };
-    g.save();
-    g.clip(waterPath);
-    causFill(wb[0], wb[1], wb[2] - wb[0], wb[3] - wb[1], dark ? 0.06 : 0.12);
-    g.restore();
+    if (!TG) {
+      g.save();
+      g.clip(waterPath);
+      causFill(wb[0], wb[1], wb[2] - wb[0], wb[3] - wb[1], dark ? 0.06 : 0.12);
+      g.restore();
+    }
     for (const r of st.rip)
       if (!r.w && r.a > 0) {
         const u = r.a / r.life,
@@ -3705,124 +4483,93 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
         g.stroke();
         g.globalAlpha = 1;
       }
-    const spd = 30 * (1 + st.load);
-    g.lineCap = 'round';
-    g.strokeStyle = dark ? 'rgba(190,205,255,.3)' : 'rgba(255,255,255,.5)';
-    g.lineWidth = 1.1;
-    g.setLineDash([2, 13]);
-    g.lineDashOffset = -t * spd;
-    for (const s of segs) g.stroke(s.path);
-    g.strokeStyle = rgba(pal.water[0], dark ? 0.35 : 0.9);
-    g.lineWidth = 1.6;
-    g.setLineDash([5, 21]);
-    g.lineDashOffset = -t * spd * 0.7;
-    for (const s of segs) g.stroke(s.path);
     const K = nodes.kafka;
-    g.lineDashOffset = K.down ? 0 : -t * spd * 0.6;
-    g.stroke(K.midPath);
-    if (st.bp) {
-      // backpressure: an amber pulse travelling back up the producers' streams
-      g.strokeStyle = dark ? 'rgba(255,190,90,.8)' : 'rgba(214,120,20,.85)';
-      g.lineWidth = 2.2;
-      g.setLineDash([3, 10]);
-      g.lineDashOffset = t * 36;
-      for (const k of [0, 1]) g.stroke(segs[k].path);
-    }
-    g.setLineDash([]);
-    // consumer lag gauge around Kafka: how much is waiting for the consumers
-    {
-      const gr = K.outer + 8,
-        fr = Math.min(1, st.lagN / 18),
-        a0 = -PI / 2;
+    if (!TG) {
+      // 2D only: a faint drift on the water so the streams read as moving
+      const spd = 30 * (1 + st.load) * (st.bp ? 0.4 : 1);
       g.lineCap = 'round';
-      g.lineWidth = 3;
-      g.strokeStyle = dark ? 'rgba(255,255,255,.12)' : 'rgba(60,50,30,.14)';
-      g.beginPath();
-      g.arc(K.x, K.y, gr, 0, TAU);
-      g.stroke();
-      if (fr > 0) {
-        g.strokeStyle =
-          st.lagN >= 14
-            ? '#d4502a'
-            : st.lagN >= 9
-              ? '#e39b2d'
-              : dark
-                ? 'rgba(143,184,255,.6)'
-                : 'rgba(47,120,196,.55)';
-        g.beginPath();
-        g.arc(K.x, K.y, gr, a0, a0 + fr * TAU);
-        g.stroke();
-      }
-      // high-water mark where backpressure starts
-      const hw = a0 + (14 / 18) * TAU;
-      g.lineWidth = 1.5;
-      g.strokeStyle = dark ? 'rgba(255,255,255,.5)' : 'rgba(60,50,30,.45)';
-      g.beginPath();
-      g.moveTo(K.x + Math.cos(hw) * (gr - 4), K.y + Math.sin(hw) * (gr - 4));
-      g.lineTo(K.x + Math.cos(hw) * (gr + 4), K.y + Math.sin(hw) * (gr + 4));
-      g.stroke();
+      g.strokeStyle = rgba(pal.water[0], dark ? 0.35 : 0.8);
+      g.lineWidth = 1.4;
+      g.setLineDash([5, 21]);
+      g.lineDashOffset = -t * spd * 0.7;
+      for (const s of segs) g.stroke(s.path);
+      g.lineDashOffset = K.down ? 0 : -t * spd * 0.6;
+      g.stroke(K.midPath);
+      g.setLineDash([]);
     }
     const M = nodes.mongo;
-    g.save();
-    g.beginPath();
-    g.ellipse(pond.x, pond.y, pond.rx, pond.ry, 0, 0, TAU);
-    g.moveTo(M.x + M.r, M.y);
-    g.arc(M.x, M.y, M.r, 0, TAU, true);
-    g.clip('evenodd');
-    // light on the pond bed, under the fish
-    causFill(pond.x - pond.rx, pond.y - pond.ry, pond.rx * 2, pond.ry * 2, dark ? 0.07 : 0.14);
-    g.globalAlpha = dark ? 0.8 : 0.93;
-    for (const f of st.koi) drawKoi(g, f);
-    g.globalAlpha = 1;
-    if (!dark) {
-      // sky glint on the surface, upper left, shimmering a little
-      const sg = g.createRadialGradient(
-        pond.x - pond.rx * 0.4,
-        pond.y - pond.ry * 0.45,
-        0,
-        pond.x - pond.rx * 0.4,
-        pond.y - pond.ry * 0.45,
-        pond.rx * 0.45
-      );
-      sg.addColorStop(0, `rgba(255,255,255,${0.16 + 0.04 * Math.sin(t * 1.3)})`);
-      sg.addColorStop(1, 'rgba(255,255,255,0)');
-      g.fillStyle = sg;
-      g.fillRect(pond.x - pond.rx, pond.y - pond.ry, pond.rx * 1.2, pond.ry * 1.2);
+    if (TG && koiC) {
+      // koi swim under the surface: drawn into their own layer, refracted and tinted by the GL water
+      const kg = koiC.getContext('2d')!;
+      kg.setTransform(1, 0, 0, 1, 0, 0);
+      kg.clearRect(0, 0, koiC.width, koiC.height);
+      kg.setTransform(1, 0, 0, 1, -(pond.x - pond.rx - 2), -(pond.y - pond.ry - 2));
+      kg.globalAlpha = 0.95;
+      for (const f of st.koi) drawKoi(kg, f);
+      kg.globalAlpha = 1;
     }
-    g.globalAlpha = 1;
-    g.strokeStyle = dark ? 'rgba(200,215,255,.1)' : 'rgba(255,255,255,.2)';
-    g.lineWidth = 1.2;
-    for (let i = 0; i < 7; i++) {
-      const x = pond.x + pond.rx * 0.72 * Math.sin(t * 0.11 + i * 1.7),
-        y = pond.y + pond.ry * 0.72 * Math.cos(t * 0.09 + i * 2.3),
-        l = pond.rx * 0.12;
+    if (!TG) {
+      g.save();
       g.beginPath();
-      g.moveTo(x - l, y);
-      g.quadraticCurveTo(x, y - 2 - Math.sin(t + i) * 1.5, x + l, y);
-      g.stroke();
-    }
-    for (const r of st.rip)
-      if (r.w && r.a > 0) {
-        const u = r.a / r.life,
-          rad = (r.r0 || 0) + (1 - Math.pow(1 - u, 2)) * r.max,
-          al = 1 - u;
-        g.lineWidth = 1.4;
-        g.strokeStyle = 'rgba(255,255,255,' + al * (dark ? 0.35 : 0.7) + ')';
-        g.beginPath();
-        g.arc(r.x, r.y, rad, 0, TAU);
-        g.stroke();
-        g.strokeStyle = 'rgba(0,20,30,' + al * 0.2 + ')';
-        g.beginPath();
-        g.arc(r.x + 1, r.y + 1.5, rad + 2, 0, TAU);
-        g.stroke();
-        if (rad > 8) {
-          g.strokeStyle = 'rgba(255,255,255,' + al * 0.35 + ')';
-          g.beginPath();
-          g.arc(r.x, r.y, rad * 0.6, 0, TAU);
-          g.stroke();
-        }
+      g.ellipse(pond.x, pond.y, pond.rx, pond.ry, 0, 0, TAU);
+      g.moveTo(M.x + M.r, M.y);
+      g.arc(M.x, M.y, M.r, 0, TAU, true);
+      g.clip('evenodd');
+      // light on the pond bed, under the fish
+      causFill(pond.x - pond.rx, pond.y - pond.ry, pond.rx * 2, pond.ry * 2, dark ? 0.07 : 0.14);
+      g.globalAlpha = dark ? 0.8 : 0.93;
+      for (const f of st.koi) drawKoi(g, f);
+      g.globalAlpha = 1;
+      if (!dark) {
+        // sky glint on the surface, upper left, shimmering a little
+        const sg = g.createRadialGradient(
+          pond.x - pond.rx * 0.4,
+          pond.y - pond.ry * 0.45,
+          0,
+          pond.x - pond.rx * 0.4,
+          pond.y - pond.ry * 0.45,
+          pond.rx * 0.45
+        );
+        sg.addColorStop(0, `rgba(255,255,255,${0.16 + 0.04 * Math.sin(t * 1.3)})`);
+        sg.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = sg;
+        g.fillRect(pond.x - pond.rx, pond.y - pond.ry, pond.rx * 1.2, pond.ry * 1.2);
       }
-    g.restore();
+      g.globalAlpha = 1;
+      g.strokeStyle = dark ? 'rgba(200,215,255,.1)' : 'rgba(255,255,255,.2)';
+      g.lineWidth = 1.2;
+      for (let i = 0; i < 7; i++) {
+        const x = pond.x + pond.rx * 0.72 * Math.sin(t * 0.11 + i * 1.7),
+          y = pond.y + pond.ry * 0.72 * Math.cos(t * 0.09 + i * 2.3),
+          l = pond.rx * 0.12;
+        g.beginPath();
+        g.moveTo(x - l, y);
+        g.quadraticCurveTo(x, y - 2 - Math.sin(t + i) * 1.5, x + l, y);
+        g.stroke();
+      }
+      for (const r of st.rip)
+        if (r.w && r.a > 0) {
+          const u = r.a / r.life,
+            rad = (r.r0 || 0) + (1 - Math.pow(1 - u, 2)) * r.max,
+            al = 1 - u;
+          g.lineWidth = 1.4;
+          g.strokeStyle = 'rgba(255,255,255,' + al * (dark ? 0.35 : 0.7) + ')';
+          g.beginPath();
+          g.arc(r.x, r.y, rad, 0, TAU);
+          g.stroke();
+          g.strokeStyle = 'rgba(0,20,30,' + al * 0.2 + ')';
+          g.beginPath();
+          g.arc(r.x + 1, r.y + 1.5, rad + 2, 0, TAU);
+          g.stroke();
+          if (rad > 8) {
+            g.strokeStyle = 'rgba(255,255,255,' + al * 0.35 + ')';
+            g.beginPath();
+            g.arc(r.x, r.y, rad * 0.6, 0, TAU);
+            g.stroke();
+          }
+        }
+      g.restore();
+    }
     for (const p of st.parts) if (p.land) drawPart(g, p);
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.globalAlpha = 1;
@@ -3832,48 +4579,65 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
       const n = nodes[id],
         wb = n.wob < 1.6 ? Math.exp(-n.wob * 4) * Math.sin(n.wob * 24) : 0,
         rr = id === 'kafka' ? n.outer : n.r;
-      if (n.down) {
-        const pu = 0.5 + 0.5 * Math.sin(t * 7);
-        g.strokeStyle = 'rgba(214,64,40,' + (0.35 + pu * 0.35) + ')';
-        g.lineWidth = 2.2;
-        g.setLineDash([4, 5]);
-        g.lineDashOffset = t * 12;
-        g.beginPath();
-        g.arc(n.x, n.y, rr + 4, 0, TAU);
-        g.stroke();
-        g.setLineDash([]);
-      }
       if (press && press.node === n && press.mode === 'node' && !press.failed) {
         const h = clamp((performance.now() - press.t0 - 120) / 480, 0, 1);
         if (h > 0) {
-          g.strokeStyle = 'rgba(214,64,40,.85)';
-          g.lineWidth = 3;
+          g.strokeStyle = dark ? 'rgba(255,255,255,.55)' : 'rgba(255,255,255,.75)';
+          g.lineWidth = 1.6;
           g.lineCap = 'round';
           g.beginPath();
           g.arc(n.x, n.y, rr + 6, -PI / 2, -PI / 2 + h * TAU);
           g.stroke();
         }
       }
-      sprites[id].forEach(({ s, sp }, k) => {
-        const x = n.x + s[0] * n.r,
-          y = n.y + s[1] * n.r,
-          a = wb * 0.16 * (k ? 0.6 : 1),
-          sq = wb * 0.06,
-          c = Math.cos(a),
-          si = Math.sin(a);
-        g.setTransform(
-          dpr * c * (1 + sq),
-          dpr * si * (1 + sq),
-          -dpr * si * (1 - sq),
-          dpr * c * (1 - sq),
-          dpr * x,
-          dpr * y
-        );
-        g.drawImage(n.down && !k ? sp.b : sp.c, -sp.sz / 2, -sp.sz / 2, sp.sz, sp.sz);
-        g.globalAlpha = 1;
-      });
+      if (TG) {
+        if (n.down) {
+          // a dark crack across the main stone while it is down
+          const s0 = STONES[id][0],
+            a = s0[2] * n.r,
+            x = n.x + s0[0] * n.r,
+            y = n.y + s0[1] * n.r,
+            cr = rnd(id.length * 13);
+          g.lineCap = 'round';
+          g.lineJoin = 'round';
+          for (const [col, w, o] of [
+            ['rgba(255,255,255,.28)', 1.6, 0.6],
+            ['rgba(18,14,10,.8)', 1.2, 0],
+          ] as const) {
+            g.strokeStyle = col;
+            g.lineWidth = w;
+            g.beginPath();
+            for (let i = 0; i <= 5; i++) {
+              const u = i / 5,
+                px = x - a * 0.55 + u * a * 1.05 + (i % 2 ? 1 : -1) * a * 0.08 + o,
+                py = y - a * 0.25 + u * a * 0.45 + (cr() - 0.5) * a * 0.18 + o;
+              if (i) g.lineTo(px, py);
+              else g.moveTo(px, py);
+            }
+            g.stroke();
+          }
+        }
+      } else
+        sprites[id].forEach(({ s, sp }, k) => {
+          const x = n.x + s[0] * n.r,
+            y = n.y + s[1] * n.r,
+            a = wb * 0.16 * (k ? 0.6 : 1),
+            sq = wb * 0.06,
+            c = Math.cos(a),
+            si = Math.sin(a);
+          g.setTransform(
+            dpr * c * (1 + sq),
+            dpr * si * (1 + sq),
+            -dpr * si * (1 - sq),
+            dpr * c * (1 - sq),
+            dpr * x,
+            dpr * y
+          );
+          g.drawImage(n.down && !k ? sp.b : sp.c, -sp.sz / 2, -sp.sz / 2, sp.sz, sp.sz);
+          g.globalAlpha = 1;
+        });
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      if (n.glint > 0) {
+      if (n.glint > 0 && id !== 'cons') {
         const s0 = STONES[id][0],
           sr = s0[2] * n.r,
           x = n.x + s0[0] * n.r - sr * 0.3,
@@ -3888,6 +4652,48 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
         g.lineTo(x, y + k);
         g.stroke();
       }
+    }
+    // the consumer that handled the last event glints
+    for (let c = 0; c < 2; c++)
+      if (st.cGl[c] > 0) {
+        const q = consAt(c),
+          k = st.cGl[c] * STONES.cons[c][2] * nodes.cons.r * 0.45;
+        g.strokeStyle = 'rgba(255,248,220,' + st.cGl[c] + ')';
+        g.lineWidth = 1.1;
+        g.beginPath();
+        g.moveTo(q.x - k, q.y - k * 0.9);
+        g.lineTo(q.x + k, q.y - k * 0.9);
+        g.moveTo(q.x, q.y - k * 1.9);
+        g.lineTo(q.x, q.y + k * 0.1);
+        g.stroke();
+      }
+    if (!TG)
+      subSprites.forEach((sp, i) => {
+        const q = subs[i];
+        if (q) g.drawImage(sp.c, q.x - sp.sz / 2, q.y - sp.sz / 2, sp.sz, sp.sz);
+      });
+    // federation: queries go out from the gateway to three subgraphs and the answers come back
+    if (st.feds.length) {
+      const gw = gwAt();
+      for (const f of st.feds)
+        f.lat.forEach((lt, i) => {
+          const q = subs[i],
+            u = f.t / lt;
+          if (!q || u >= 2) return;
+          const e = u <= 1 ? u : 2 - u,
+            x = lerp(gw.x, q.x, e),
+            y = lerp(gw.y, q.y, e);
+          g.strokeStyle = dark ? 'rgba(220,230,255,.12)' : 'rgba(255,255,255,.28)';
+          g.lineWidth = 0.8;
+          g.beginPath();
+          g.moveTo(gw.x, gw.y);
+          g.lineTo(q.x, q.y);
+          g.stroke();
+          g.fillStyle = u <= 1 ? 'rgba(255,250,230,.95)' : 'rgba(255,214,140,.95)';
+          g.beginPath();
+          g.arc(x, y, 1.7, 0, TAU);
+          g.fill();
+        });
     }
     g.drawImage(over, 0, 0, W, H);
     const sway = Math.sin(t * 0.7) * 0.006 + st.shake * Math.sin(t * 26) * 0.02,
@@ -3914,8 +4720,8 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
         g.globalAlpha = a;
         g.drawImage(s, x - r, y - r, r * 2, r * 2);
       };
-      gl(GLOW.cool, pond.x - pond.rx * 0.25, pond.y - pond.ry * 0.2, pond.rx * 0.5, 0.22);
-      if (st.lanternOn) {
+      if (!TG) gl(GLOW.cool, pond.x - pond.rx * 0.25, pond.y - pond.ry * 0.2, pond.rx * 0.5, 0.22);
+      if (!TG && st.lanternOn) {
         const fl = 0.9 + 0.06 * Math.sin(t * 13) + 0.04 * Math.sin(t * 7.3);
         gl(GLOW.warm, lant.x, lant.y - lant.h * 0.25, S * 0.5 * fl, 0.45);
         gl(GLOW.warm, lant.wx, lant.wy, lant.h * 0.45, 0.8 * fl);
@@ -3941,27 +4747,75 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
           );
       for (const id of ids) {
         const n = nodes[id];
-        if (n.down) gl(GLOW.red, n.x, n.y + n.r * 0.2, n.r * 0.5, 0.18 + 0.1 * Math.sin(t * 7));
         if (n.glint) gl(GLOW.white, n.x, n.y, n.r * 0.8, n.glint * 0.3);
       }
       for (const s of st.sparks) gl(GLOW.warm, s.x, s.y, 7, 1 - s.a / s.life);
       g.globalAlpha = 1;
       g.globalCompositeOperation = 'source-over';
     }
+    if (TG) glFrame();
+  }
+  let lastDown = '',
+    lastLamp = true;
+  /** Hand the moving parts of the scene to the GL pass: water, ripples, lantern, down stones. */
+  function glFrame() {
+    if (!TG) return;
+    const t = st.t,
+      K = nodes.kafka,
+      downKey = ids.map((id) => (nodes[id].down ? 1 : 0)).join('');
+    if (downKey !== lastDown || st.lanternOn !== lastLamp) glFull = true;
+    lastDown = downKey;
+    lastLamp = st.lanternOn;
+    const rip: { x: number; y: number; r: number; a: number }[] = [];
+    for (const r of st.rip)
+      if (r.w && r.a > 0) {
+        const u = r.a / r.life;
+        rip.push({ x: r.x, y: r.y, r: (r.r0 || 0) + (1 - Math.pow(1 - u, 2)) * r.max, a: 1 - u });
+      }
+    const down = ids
+      .filter((id) => nodes[id].down)
+      .map((id) => {
+        const n = nodes[id];
+        return { x: n.x, y: n.y, r: (id === 'kafka' ? K.rIn(0) : n.r) * 1.02, a: 1 };
+      });
+    const sp = clamp(S * 0.11, 26, 60) * (1 + 0.5 * st.load);
+    TG.frame(
+      {
+        t: reduce ? 0 : t,
+        rip: rip.slice(-16),
+        down,
+        lamp: st.lanternOn ? 0.92 + 0.05 * Math.sin(t * 13) + 0.03 * Math.sin(t * 7.3) : 0,
+        kafkaSpeed: K.down ? 0 : sp * 0.8,
+        // nothing for the few events that normally wait, full by the high-water mark
+        lag: clamp((st.lagN - 6) / 10, 0, 1),
+        speed: sp,
+        bp: st.bp ? 1 : 0,
+        koi: koiC,
+        koiRect: [pond.x - pond.rx - 2, pond.y - pond.ry - 2, pond.rx * 2 + 4, pond.ry * 2 + 4],
+      },
+      glFull || reduce || !running
+    );
+    glFull = false;
   }
 
   function frame(now: number) {
     raf = 0;
     if (!running) return;
-    const dt = Math.min(0.05, (now - (last || now)) / 1000);
+    // keep the simulation in real time down to 10 fps: catch up in small steps (up to 0.1 s)
+    let e = Math.min(0.1, (now - (last || now)) / 1000);
     last = now;
-    step(dt);
+    do {
+      const dt = Math.min(0.05, e);
+      step(dt);
+      e -= dt;
+    } while (e > 1e-4);
     render();
     if (opts.onFrame) opts.onFrame(st);
     raf = requestAnimationFrame(frame);
   }
   function start() {
-    if (reduce || running || !visible || document.hidden || !W || dead) return;
+    if (reduce || running || !visible || document.hidden || !W || dead || (awaitingCpu && !TG))
+      return;
     running = true;
     last = 0;
     raf = requestAnimationFrame(frame);
@@ -3984,6 +4838,7 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
     dpr = nd;
     cvs.width = Math.round(W * dpr);
     cvs.height = Math.round(H * dpr);
+    if (TG) TG.resize(W, H, dpr);
     const fresh = !segs.length;
     strokes.length = 0;
     layout();
@@ -3995,6 +4850,13 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
     st.parked = st.retryN = st.cRetryN = st.dRetryN = 0;
     st.dlqOpen = st.redriving = false;
     st.dlqFrom = null;
+    st.saved = new Set();
+    st.stored = st.dupes = 0;
+    st.feds = [];
+    st.dupQ = [];
+    st.relC = [0, 0];
+    st.offs = [0, 0, 0];
+    st.relLog = [];
     R = rnd(5);
     quiet = true;
     for (let i = 0; i < 240; i++) step(1 / 30);
@@ -4112,6 +4974,7 @@ function mount(root: HTMLElement, opts: MountOpts = {}): Engine {
       clearTimeout(ghostTimer);
       clearTimeout(stillT);
       treeToken++;
+      TG?.destroy();
       ro.disconnect();
       io.disconnect();
       root.removeEventListener('pointerdown', onDown);
@@ -4135,12 +4998,45 @@ export interface GardenHandle {
  * Creates real buttons over each stone, the pond, the tree and the lantern so the
  * garden works by keyboard and screen reader; pointer input goes to the canvas.
  */
+/** Styles that belong with the garden chunk, not the first page load. */
+function ensureGardenChunkStyles() {
+  if (document.querySelector('style[data-zg-chunk]')) return;
+  const el = document.createElement('style');
+  el.dataset.zgChunk = '';
+  el.textContent = `
+/* keep the static WebP visible until the first CPU-lit (or recovered) frame is ready */
+.zg-garden.zg-await-terrain canvas,
+.zg-garden.zg-await-terrain .zg-overlay{opacity:0!important}
+/* paper halo so stone names stay at WCAG AA on light gravel, including portrait JA */
+[data-garden-root] .zg-label b,
+[data-garden-root] .zg-label .zg-st{
+  text-shadow:-1px 0 0 rgb(250 246 236/.95),1px 0 0 rgb(250 246 236/.95),0 -1px 0 rgb(250 246 236/.95),0 1px 0 rgb(250 246 236/.95),0 0 4px rgb(250 246 236),0 0 8px rgb(250 246 236/.9)
+}
+[data-garden-root] .zg-label b{color:rgb(36 30 22)}
+[data-garden-root] .zg-label .zg-st{color:#3f2e12}
+[data-garden-root] .zg-label.zg-on b{color:rgb(28 22 16)}
+[data-garden-root] .zg-label.zg-down .zg-st{color:#8a2a08}
+[data-garden-root] .zg-label.zg-warn .zg-st{color:#6e3a00}
+.dark [data-garden-root] .zg-label b,
+.dark [data-garden-root] .zg-label .zg-st{
+  text-shadow:-1px 0 0 rgb(12 12 22/.95),1px 0 0 rgb(12 12 22/.95),0 -1px 0 rgb(12 12 22/.95),0 1px 0 rgb(12 12 22/.95),0 0 4px rgb(12 12 22),0 0 8px rgb(12 12 22/.9)
+}
+.dark [data-garden-root] .zg-label b{color:rgb(248 242 228)}
+.dark [data-garden-root] .zg-label .zg-st{color:#ffe2a4}
+.dark [data-garden-root] .zg-label.zg-on b{color:#fff}
+.dark [data-garden-root] .zg-label.zg-down .zg-st{color:#ff9a70}
+.dark [data-garden-root] .zg-label.zg-warn .zg-st{color:#f5b94f}
+`.replace(/\n/g, '');
+  document.head.appendChild(el);
+}
+
 export function mountGarden(
   root: HTMLElement,
   statusEl: HTMLElement | null,
   hintId: string,
   text: GardenText = GARDEN_TEXT_EN
 ): GardenHandle {
+  ensureGardenChunkStyles();
   const T = text;
   const SHORT = T.short;
   const SEASON_NAME = T.seasons;
@@ -4177,6 +5073,14 @@ export function mountGarden(
 
   const stones = {} as Record<NodeId, HTMLButtonElement>;
   const labels = {} as Record<NodeId, { el: HTMLElement; name: HTMLElement; st: HTMLElement }>;
+  // design notes: hidden until a stone is hovered or focused, and read as the button's description
+  const notes = {} as Record<NodeId, HTMLElement>;
+  const lit = (id: NodeId | null) => {
+    for (const [k] of NODES) {
+      labels[k]?.el.classList.toggle('zg-on', k === id);
+      notes[k]?.classList.toggle('zg-on', k === id);
+    }
+  };
   for (const [id] of NODES) {
     const name = T.nodes[id];
     stones[id] = button(
@@ -4202,7 +5106,44 @@ export function mountGarden(
     el.append(nm, st);
     overlay.appendChild(el);
     labels[id] = { el, name: nm, st };
+    const note = document.createElement('span');
+    note.className = 'zg-note';
+    note.id = `${hintId}-note-${id}`;
+    note.setAttribute('aria-hidden', 'true');
+    overlay.appendChild(note);
+    notes[id] = note;
+    stones[id].setAttribute('aria-describedby', `${hintId} ${note.id}`);
+    stones[id].addEventListener('focus', () => syncLit());
+    stones[id].addEventListener('blur', () => requestAnimationFrame(syncLit));
   }
+  // keyboard focus wins: a leftover pointer over another stone must not keep that status lit
+  let hoverId: NodeId | null = null;
+  const focusedId = (): NodeId | null => {
+    const a = document.activeElement;
+    for (const [id] of NODES) if (stones[id] === a) return id;
+    return null;
+  };
+  const syncLit = () => lit(focusedId() ?? hoverId);
+  const onHover = (e: PointerEvent) => {
+    if (!layout || e.pointerType !== 'mouse') return;
+    const b = root.getBoundingClientRect(),
+      x = (e.clientX - b.left) * (layout.W / b.width),
+      y = (e.clientY - b.top) * (layout.H / b.height);
+    let hit: NodeId | null = null;
+    for (const [id] of NODES) {
+      const n = layout.nodes[id],
+        rr = (id === 'kafka' ? n.outer : n.r) + 6;
+      if (hyp(x - n.x, y - n.y) < Math.max(rr, 24)) hit = id;
+    }
+    hoverId = hit;
+    syncLit();
+  };
+  const onOut = () => {
+    hoverId = null;
+    syncLit();
+  };
+  root.addEventListener('pointermove', onHover);
+  root.addEventListener('pointerleave', onOut);
   // the dead-letter basin: its own label and a button that replays parked events
   const dlqLb = (() => {
     const el = document.createElement('span');
@@ -4231,6 +5172,7 @@ export function mountGarden(
   };
   function place(L: Layout) {
     layout = L;
+    root.dataset.layout = L.portrait ? 'portrait' : 'landscape';
     for (const [id] of NODES) {
       const name = T.nodes[id];
       const n = L.nodes[id];
@@ -4243,7 +5185,14 @@ export function mountGarden(
       // portrait: Kafka's label sits to the lower right, off the stream that leaves to the left
       const lx = L.portrait && id === 'kafka' ? n.x + n.r * 0.95 : n.x;
       lb.el.style.left = px(clamp(lx, 48, L.W - 48));
-      lb.el.style.top = px(Math.min(L.H - 44, n.y + r + (id === 'mongo' ? 4 : 6)));
+      const ty = Math.min(L.H - 44, n.y + r + (id === 'mongo' ? 4 : 6));
+      lb.el.style.top = px(ty);
+      const nt = notes[id],
+        half = Math.min(L.W / 2, 118),
+        up = ty > L.H * 0.62;
+      nt.style.left = px(clamp(lx, half, L.W - half));
+      nt.style.top = px(up ? n.y - r - 6 : ty + 18);
+      nt.classList.toggle('zg-up', up);
     }
     const bd = Math.max(44, L.basin.r * 2.4);
     box(dlqBtn, L.basin.x, L.basin.y, bd, bd);
@@ -4295,13 +5244,62 @@ export function mountGarden(
       } else if (st.stored) s = fill(T.saved, st.stored);
       set(labels[id], s, !!n.down, warn);
     }
+    for (const [id] of NODES) {
+      const tx =
+        id === 'gql'
+          ? fill(T.notes.gql, st.fedN)
+          : id === 'mongo'
+            ? fill(T.notes.mongo, st.stored, st.dupes)
+            : T.notes[id];
+      if (notes[id].textContent !== tx) notes[id].textContent = tx;
+    }
     const ds = st.redriving ? T.replaying : st.parked ? fill(T.parked, st.parked) : '';
     set(dlqLb, ds, false, st.parked > 0 && !st.redriving);
     dlqLb.el.classList.toggle('zg-empty', !ds);
   }
 
+  // ---- full screen. Only the button lives here; the controller (Fullscreen API with a fixed
+  // full-viewport overlay fallback, focus trap, scroll lock, history) is a separate chunk that is
+  // fetched the first time someone asks for it, so the page and the garden load no extra code.
+  const ICON_OPEN =
+    '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const fsBtn = document.createElement('button');
+  fsBtn.type = 'button';
+  fsBtn.className = 'zg-fs';
+  fsBtn.setAttribute('aria-label', T.expand);
+  fsBtn.title = T.expand;
+  fsBtn.innerHTML = ICON_OPEN;
+  for (const ev of ['pointerdown', 'pointerup', 'pointercancel'])
+    fsBtn.addEventListener(ev, (e) => e.stopPropagation());
+  overlay.prepend(fsBtn);
+  let fsLive: FullscreenCtl | null = null,
+    fsLoad: Promise<FullscreenCtl | null> | null = null,
+    fsBusy = false;
+  const fsCtl = () =>
+    (fsLoad ??= import('./zen-garden-fullscreen')
+      .then(
+        (m) =>
+          (fsLive = m.createFullscreen({ root, html, T, say, btn: fsBtn, ready: () => !!layout }))
+      )
+      .catch(() => null));
+  const toggleFs = async (want?: boolean) => {
+    if (fsBusy) return;
+    fsBusy = true;
+    try {
+      const c = await fsCtl();
+      if (!c) return;
+      if (want === true && c.isOpen()) return;
+      if (c.isOpen()) c.close();
+      else c.open();
+    } finally {
+      fsBusy = false;
+    }
+  };
+  fsBtn.addEventListener('click', () => void toggleFs());
+
   g = mount(root, {
     text: T,
+    onEmptyTap: () => void toggleFs(true),
     dark: html.classList.contains('dark'),
     reduced: mq.matches,
     onStatus: (t) => {
@@ -4344,15 +5342,36 @@ export function mountGarden(
   mq.addEventListener('change', onMotion);
 
   root.dataset.firstDrawMs = String(Math.round(performance.now() - t0));
+  // read-only snapshot of the simulation, for tests and the curious (simulation counts only)
+  Object.defineProperty(root, 'zgSim', {
+    configurable: true,
+    value: () => {
+      tick(); // refresh the notes first, so what is read here matches what is on screen
+      const st = engine.st;
+      return {
+        stored: st.stored,
+        unique: st.saved.size,
+        dupes: st.dupes,
+        lagN: st.lagN,
+        fedN: st.fedN,
+        fedLegs: st.feds.map((f) => f.lat.length),
+        reads: st.relLog.slice(),
+        queued: [0, 1, 2].map((p) => st.lan.filter((l) => l.s === 'orbit' && l.p === p).length),
+      };
+    },
+  });
   say(T.steady);
 
   return {
     destroy() {
+      fsLive?.destroy();
       engine.destroy();
       window.clearInterval(timer);
       themeObs.disconnect();
       mq.removeEventListener('change', onMotion);
       for (const b of seasonBtns) b.removeEventListener('click', onSeason);
+      root.removeEventListener('pointermove', onHover);
+      root.removeEventListener('pointerleave', onOut);
       overlay.remove();
     },
   };
