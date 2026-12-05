@@ -194,6 +194,57 @@ const kanjiOnly = copy.seasons !== null;
       height: 76svh;
     }
   }
+  /* Expand / close: a small paper tag at the top right, a 44px target */
+  .zg-fs {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    cursor: pointer;
+    pointer-events: auto;
+    color: #3a2f20;
+    background: rgb(247 241 226 / 0.82);
+    box-shadow:
+      0 1px 3px rgb(40 30 15 / 0.3),
+      0 0 0 1px rgb(58 44 28 / 0.18);
+    opacity: 0.9;
+    transition:
+      opacity 0.2s ease,
+      background-color 0.2s ease;
+  }
+  .zg-fs:hover {
+    opacity: 1;
+    background: rgb(250 246 234 / 0.96);
+  }
+  .dark .zg-fs {
+    color: #efe6d2;
+    background: rgb(26 28 44 / 0.78);
+    box-shadow:
+      0 1px 3px rgb(0 0 0 / 0.5),
+      0 0 0 1px rgb(255 238 200 / 0.25);
+  }
+  .dark .zg-fs:hover {
+    background: rgb(36 40 62 / 0.95);
+  }
+  .zg-fs:focus-visible {
+    outline: 2px dashed rgb(58 44 28 / 0.9);
+    outline-offset: 3px;
+    box-shadow:
+      0 0 0 6px rgb(255 250 236 / 0.55),
+      0 0 22px 4px rgb(255 236 190 / 0.35);
+  }
+  .dark .zg-fs:focus-visible {
+    outline-color: rgb(255 238 200 / 0.95);
+    box-shadow:
+      0 0 0 6px rgb(10 10 24 / 0.5),
+      0 0 24px 5px rgb(255 190 110 / 0.3);
+  }
   .zg-garden canvas,
   .zg-garden .zg-fallback {
     position: absolute;
@@ -209,6 +260,12 @@ const kanjiOnly = copy.seasons !== null;
   .zg-garden canvas {
     opacity: 0;
     transition: opacity 0.4s ease;
+    z-index: 1;
+  }
+  /* WebGL2 terrain under the 2D canvas (lit gravel, moss, stones, water) */
+  .zg-garden canvas.zg-gl {
+    z-index: 0;
+    pointer-events: none;
   }
   [data-zen-garden][data-ready] .zg-garden canvas {
     opacity: 1;
@@ -217,6 +274,7 @@ const kanjiOnly = copy.seasons !== null;
     position: absolute;
     inset: 0;
     pointer-events: none;
+    z-index: 2;
   }
   /* Real buttons for keyboard and screen readers; pointer input goes to the canvas */
   .zg-hit {
@@ -232,80 +290,138 @@ const kanjiOnly = copy.seasons !== null;
   .zg-hit-lamp {
     border-radius: 8px;
   }
+  /* Keyboard focus: a hand-drawn dashed ring, like a mark raked into the sand, with a pale halo
+     so it holds up on gravel, moss and water in light and dark. Not the site's blue UI ring. */
   .zg-hit:focus-visible {
-    outline: 2px solid #fff;
-    box-shadow: 0 0 0 4px var(--color-primary-500);
+    outline: 2px dashed rgb(58 44 28 / 0.9);
+    outline-offset: 3px;
+    box-shadow:
+      0 0 0 6px rgb(255 250 236 / 0.55),
+      0 0 22px 4px rgb(255 236 190 / 0.35);
   }
-  /* Stone name and status are two separate chips, stacked under the stone */
+  .dark .zg-hit:focus-visible {
+    outline-color: rgb(255 238 200 / 0.95);
+    box-shadow:
+      0 0 0 6px rgb(10 10 24 / 0.5),
+      0 0 24px 5px rgb(255 190 110 / 0.3);
+  }
+  /* Stone names are quiet text set into the garden. The status line under each name stays in
+     the layout but only shows on hover or focus; the live region announces every change. */
   .zg-label {
     position: absolute;
     transform: translate(-50%, 0);
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 3px;
+    gap: 2px;
     font-family: var(--font-mono);
     font-size: 10px;
     line-height: 1;
-    letter-spacing: 0.02em;
+    letter-spacing: 0.04em;
     white-space: nowrap;
     pointer-events: none;
   }
   .zg-label b,
   .zg-label .zg-st {
     display: block;
-    padding: 3px 6px 3.5px;
-    border-radius: 999px;
-    box-shadow: 0 1px 2px rgb(60 40 20 / 0.14);
+    padding: 2px 4px;
   }
   .zg-label b {
     font-weight: 500;
-    color: #3f3528;
-    background: rgb(252 248 238 / 0.92);
-    border: 1px solid rgb(120 98 66 / 0.22);
+    color: rgb(52 44 32 / 0.82);
+    text-shadow:
+      0 0 3px rgb(250 246 236 / 0.95),
+      0 0 6px rgb(250 246 236 / 0.7);
+    transition: color 0.2s ease;
   }
   .dark .zg-label b {
-    color: #ece3cf;
-    background: rgb(20 18 26 / 0.78);
-    border-color: rgb(255 200 130 / 0.2);
+    color: rgb(236 228 210 / 0.78);
+    text-shadow:
+      0 0 3px rgb(12 12 22 / 0.95),
+      0 0 7px rgb(12 12 22 / 0.7);
   }
-  /* Status chip: quiet blue while things flow, solid when a system is down */
   .zg-label .zg-st {
     font-size: 0.92em;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-    color: #17589c;
-    background: rgb(236 244 253 / 0.95);
-    border: 1px solid rgb(29 100 176 / 0.3);
+    color: #5a4524;
+    text-shadow: 0 0 3px rgb(250 246 236 / 0.95);
+    opacity: 0;
+    transition: opacity 0.2s ease;
   }
   .dark .zg-label .zg-st {
     color: #ffd58a;
-    background: rgb(36 28 12 / 0.85);
-    border-color: rgb(255 207 122 / 0.35);
+    text-shadow: 0 0 3px rgb(12 12 22 / 0.95);
+  }
+  .zg-label.zg-on .zg-st {
+    opacity: 1;
+  }
+  .zg-label.zg-on b {
+    color: rgb(30 24 16);
+  }
+  .dark .zg-label.zg-on b {
+    color: #fff;
   }
   .zg-label.zg-down .zg-st {
-    color: #fff;
-    background: #c2410c;
-    border-color: #9a3412;
+    color: #b23a0c;
   }
   .dark .zg-label.zg-down .zg-st {
-    color: #2a0e04;
-    background: #ff8a5c;
-    border-color: #ff8a5c;
+    color: #ff9a70;
   }
-  /* Amber: under pressure but still working (lag, retries, throttled, parked) */
   .zg-label.zg-warn .zg-st {
-    color: #6b3a00;
-    background: #fde7b0;
-    border-color: #d99a2b;
+    color: #8a4b00;
   }
   .dark .zg-label.zg-warn .zg-st {
-    color: #2a1a00;
-    background: #f5b94f;
-    border-color: #f5b94f;
+    color: #f5b94f;
   }
   .zg-label .zg-st:empty {
     display: none;
+  }
+  /* Design note for the hovered or focused stone */
+  .zg-note {
+    position: absolute;
+    transform: translate(-50%, 0);
+    width: max-content;
+    max-width: min(236px, 86%);
+    padding: 7px 10px 8px 12px;
+    border-radius: 2px;
+    font-size: 11px;
+    line-height: 1.45;
+    /* a paper slip tied to the stone: warm washi, ink text, a thin vermilion edge */
+    color: #3a2f20;
+    background: rgb(247 241 226 / 0.94);
+    border-left: 2px solid rgb(176 58 40 / 0.8);
+    box-shadow:
+      0 1px 0 rgb(255 255 255 / 0.5) inset,
+      0 8px 18px -10px rgb(60 44 20 / 0.55);
+    white-space: normal;
+    text-align: left;
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      opacity 0.18s ease,
+      visibility 0.18s;
+    pointer-events: none;
+  }
+  .zg-note.zg-up {
+    transform: translate(-50%, -100%);
+  }
+  .zg-note.zg-on {
+    opacity: 1;
+    visibility: visible;
+  }
+  .dark .zg-note {
+    color: #efe6d2;
+    background: rgb(26 28 44 / 0.9);
+    border-left-color: rgb(230 160 80 / 0.85);
+    box-shadow: 0 8px 20px -10px rgb(0 0 0 / 0.7);
+  }
+  :lang(ja) .zg-note {
+    font-family:
+      'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Noto Sans CJK JP',
+      'Yu Gothic UI', Meiryo, var(--font-sans), sans-serif;
+    font-size: 11.5px;
+    line-height: 1.55;
   }
   @media (min-width: 900px) {
     .zg-label {
@@ -328,7 +444,7 @@ const kanjiOnly = copy.seasons !== null;
   }
   :lang(ja) .zg-label b,
   :lang(ja) .zg-label .zg-st {
-    padding: 3.5px 8px 4px;
+    padding: 2px 5px;
     line-height: 1.1;
   }
   @media (min-width: 900px) {

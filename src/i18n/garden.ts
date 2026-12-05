@@ -27,11 +27,11 @@ const en: GardenSectionText = {
   intro:
     'The backend I build is meant to feel like this: calm on the surface while events keep moving underneath.',
   caption:
-    'Each stone is a kind of system I build. Events flow from producers through Kafka to consumers, staying calm under load and recovering from failure. Break a stone to see consumer lag, retries, backpressure and the dead-letter queue at work.',
+    'Each stone is a kind of system I build. Events flow from producers through Kafka to consumers, staying calm under load and recovering from failure. Break a stone to see consumer lag, retries, backpressure and the dead-letter queue at work. Watch the design choices too: Kafka keeps order within each partition, a consumer group splits the partitions, the GraphQL gateway joins answers from its subgraphs, and MongoDB writes are idempotent, so a retried event is saved once.',
   hint: 'Drag to rake the sand. Tap a stone to add load, hold it to break it.',
   seasonGroup: 'Season',
   canvasLabel:
-    'A top-down Japanese rock garden that changes with the seasons: raked sand, moss islands with stones, streams carrying floating lanterns, a koi pond with a red bridge, a snow-viewing stone lantern, a stone water basin that stands for the dead-letter queue, and a seasonal tree. Each stone stands for a real system: Payments and a GraphQL gateway send lanterns, standing for events, down the streams into the Kafka pond, then on to Consumers and into the MongoDB pond.',
+    'A top-down Japanese rock garden that changes with the seasons: raked sand, moss islands with stones, streams carrying floating lanterns, a koi pond with a red bridge, a snow-viewing stone lantern, a stone water basin that stands for the dead-letter queue, and a seasonal tree. Each stone stands for a real system: Payments and a GraphQL gateway send lanterns, standing for events, down the streams into the Kafka pond, then on to Consumers and into the MongoDB pond. Kafka sends each event down one of three partition channels in order, two consumers share the partitions, the gateway asks three small subgraph stones and joins their answers, and a repeated event is saved only once.',
   seasons: null,
   canvas: null,
 };
@@ -43,11 +43,11 @@ const ja: GardenSectionText = {
   intro:
     '私がつくるバックエンドは、この庭のような存在でありたいと考えています。表から見れば穏やかで、その下ではイベントが絶え間なく流れ続けています。',
   caption:
-    'それぞれの石が、私が手がけてきたシステムを表しています。イベントはプロデューサーから Kafka を経てコンシューマーへ流れ、MongoDB に届きます。負荷が急に高まっても滞らず、障害が起きても欠損なく復旧する。そんな設計を目指しています。石を止めると、コンシューマーのラグ、再送、バックプレッシャー、デッドレターキューの動きを確かめられます。',
+    'それぞれの石が、私が手がけてきたシステムを表しています。イベントはプロデューサーから Kafka を経てコンシューマーへ流れ、MongoDB に届きます。負荷が急に高まっても滞らず、障害が起きても欠損なく復旧する。そんな設計を目指しています。石を止めると、コンシューマーのラグ、再送、バックプレッシャー、デッドレターキューの動きを確かめられます。設計上の判断も見えます。Kafka はパーティションごとに順序を保ち、コンシューマーグループがパーティションを分担し、GraphQL ゲートウェイはサブグラフの結果をまとめて返します。MongoDB への書き込みは冪等なので、再送されたイベントも一度だけ保存されます。',
   hint: '砂をなぞると砂紋が描けます。石をタップで負荷を追加、長押しで障害を再現できます。',
   seasonGroup: '季節',
   canvasLabel:
-    '季節とともに移ろう枯山水を上から見た図。砂紋、三尊石組を据えた苔の島、灯籠を運ぶ流れ、朱塗りの橋がかかる鯉の池、雪見灯籠、デッドレターキューを表すつくばい、季節の木があります。石はそれぞれ実際のシステムを表し、決済と GraphQL ゲートウェイがイベントを表す灯籠を流れに乗せて Kafka の池へ送り、そこからコンシューマーを経て MongoDB の池へ届けます。',
+    '季節とともに移ろう枯山水を上から見た図。砂紋、三尊石組を据えた苔の島、灯籠を運ぶ流れ、朱塗りの橋がかかる鯉の池、雪見灯籠、デッドレターキューを表すつくばい、季節の木があります。石はそれぞれ実際のシステムを表し、決済と GraphQL ゲートウェイがイベントを表す灯籠を流れに乗せて Kafka の池へ送り、そこからコンシューマーを経て MongoDB の池へ届けます。Kafka は3つのパーティションの流れでイベントを順番どおりに運び、2つのコンシューマーがパーティションを分担します。ゲートウェイは3つの小さなサブグラフの石に問い合わせて結果をまとめ、同じイベントが重ねて届いても保存は一度だけです。',
   seasons: { spring: '春', summer: '夏', autumn: '秋', winter: '冬' },
   canvas: {
     nodes: {
@@ -111,6 +111,11 @@ const ja: GardenSectionText = {
     dlq: 'デッドレターキュー',
     dlqShort: 'DLQ',
     dlqBtn: '{name}：退避したイベントを再処理',
+    expand: '庭を全画面で開きます',
+    collapse: '全画面を閉じます',
+    fullTitle: '枯山水の庭（全画面）',
+    fullOn: '全画面で表示しています。Esc キーか閉じるボタンで戻ります。',
+    fullOff: 'ページに戻りました。',
     retry: '再送 {n}回目',
     throttled: '送信抑制中',
     retrying: '再試行中',
@@ -134,6 +139,14 @@ const ja: GardenSectionText = {
       'コンシューマーが復旧しました。デッドレターキューから{n}件のイベントを再処理しています。',
     dlqWaitCons:
       'コンシューマーの障害が続いているため、退避したイベントはデッドレターキューで待機しています。',
+    notes: {
+      pay: 'プロデューサー。イベントのキーで Kafka のパーティションが決まります。',
+      gql: 'フェデレーション：3つのサブグラフに問い合わせ、結果をまとめて返します。この庭では{n}件を結合しました。',
+      kafka: 'パーティションは3つ。各パーティションの中で順序を保ち、並行して流れます。',
+      cons: 'コンシューマーグループ：A がパーティション 0 と 1、B がパーティション 2 を担当します。',
+      mongo: '冪等な書き込みです。この庭では{n}件を保存し、重複した{d}件は無視しました。',
+    },
+    idem: '再送されたイベントが MongoDB にもう一度届きました。書き込みは冪等なので、保存は一度だけです。',
   },
 };
 

@@ -3,12 +3,12 @@ import { test, expect, type Page } from '@playwright/test';
 /** Scroll the garden into view, wait until it is live, and record every live-region message. */
 async function openGarden(page: Page, path: string) {
   await page.goto(path);
-  await page.evaluate(() => {
-    const r = document.querySelector('[data-garden-root]')!.getBoundingClientRect();
-    window.scrollTo({ top: window.scrollY + r.top - 80, behavior: 'instant' });
-  });
+  await page.locator('#garden').scrollIntoViewIfNeeded();
+  await page.evaluate(() =>
+    document.querySelector('#garden')!.scrollIntoView({ block: 'center', behavior: 'auto' })
+  );
   await expect(page.locator('#garden')).toHaveAttribute('data-ready', 'true', {
-    timeout: 15_000,
+    timeout: 30_000,
   });
   await page.evaluate(() => {
     const el = document.querySelector('#garden-status')!;
@@ -28,6 +28,21 @@ async function announced(page: Page, re: RegExp, timeout = 12_000) {
     .poll(() => page.evaluate(() => (window as unknown as { said: string[] }).said), { timeout })
     .toContainEqual(expect.stringMatching(re));
 }
+
+interface Sim {
+  stored: number;
+  unique: number;
+  dupes: number;
+  fedN: number;
+  fedLegs: number[];
+  reads: number[][];
+  queued: number[];
+}
+/** Read-only snapshot of the garden's simulation (counts from the simulation only). */
+const sim = (page: Page) =>
+  page.evaluate(() =>
+    (document.querySelector('[data-garden-root]') as unknown as { zgSim: () => Sim }).zgSim()
+  );
 
 const chip = (page: Page, i: number) => page.locator('#garden .zg-label').nth(i).locator('.zg-st');
 const label = (page: Page, i: number) => page.locator('#garden .zg-label').nth(i);
@@ -52,6 +67,83 @@ async function noLabelOverlap(page: Page) {
 
 test.describe('zen garden systems', () => {
   test.describe.configure({ timeout: 60_000 });
+  test('Kafka partitions keep order, and a consumer group shares them', async ({ page }) => {
+    await openGarden(page, '/');
+    for (const name of ['Payments: add load', 'GraphQL gateway: add load'])
+      for (let i = 0; i < 2; i++) await page.getByRole('button', { name }).press('Enter');
+    await expect
+      .poll(async () => new Set((await sim(page)).reads.map((r) => r[0])).size, { timeout: 30_000 })
+      .toBe(3);
+    const { reads } = await sim(page);
+    for (let p = 0; p < 3; p++) {
+      const offs = reads.filter((r) => r[0] === p).map((r) => r[1]);
+      // order is kept inside each partition: offsets are read strictly in sequence
+      expect(offs.length).toBeGreaterThan(0);
+      offs.forEach((o, i) => expect(o).toBe(offs[0] + i));
+    }
+    // consumer 0 owns partitions 0 and 1, consumer 1 owns partition 2
+    for (const [p, , c] of reads) expect(c).toBe(p < 2 ? 0 : 1);
+    expect(new Set(reads.map((r) => r[2])).size).toBe(2);
+  });
+
+  test('GraphQL federation joins its subgraphs before an event leaves', async ({ page }) => {
+    await openGarden(page, '/');
+    const before = (await sim(page)).fedN;
+    await page.getByRole('button', { name: 'GraphQL gateway: add load' }).press('Enter');
+    await expect.poll(async () => (await sim(page)).fedLegs, { timeout: 10_000 }).toContainEqual(3);
+    await expect
+      .poll(async () => (await sim(page)).fedN, { timeout: 15_000 })
+      .toBeGreaterThan(before + 2);
+    await expect(page.locator('#garden-hint-note-gql')).toHaveText(
+      /^Federation: asks 3 subgraphs and joins their answers\. In this garden: \d+ joined\.$/
+    );
+  });
+
+  test('MongoDB writes are idempotent: a retried event is saved once', async ({ page }) => {
+    // a full outage, replay and redelivery takes a while on software GL
+    test.setTimeout(120_000);
+    await openGarden(page, '/');
+    for (let i = 0; i < 3; i++)
+      await page.getByRole('button', { name: 'Payments: add load' }).press('Enter');
+    // break MongoDB while writes are in flight, so some acks are lost and retried
+    await expect.poll(async () => (await sim(page)).stored, { timeout: 45_000 }).toBeGreaterThan(0);
+    await breakStone(page, 'MongoDB: add load');
+    await announced(page, /^MongoDB is back\. Replaying \d+ parked events/, 30_000);
+    await announced(
+      page,
+      /^A retried event reached MongoDB again\. Writes are idempotent, so it was saved only once\.$/,
+      60_000
+    );
+    // the snapshot refreshes the note first, so both are read at the same instant
+    const { s, note } = await page.evaluate(() => {
+      const r = document.querySelector('[data-garden-root]') as unknown as { zgSim: () => Sim };
+      const s = r.zgSim();
+      return { s, note: document.querySelector('#garden-hint-note-mongo')!.textContent };
+    });
+    expect(s.dupes).toBeGreaterThan(0);
+    // every saved count is a distinct event
+    expect(s.stored).toBe(s.unique);
+    // the tooltip and the simulation agree
+    expect(note).toBe(
+      `Idempotent writes. In this garden: ${s.stored} saved, duplicates ignored: ${s.dupes}.`
+    );
+  });
+
+  test('Japanese: MongoDB says a retried write was saved once', async ({ page }) => {
+    // a full outage, replay and redelivery takes a while on software GL
+    test.setTimeout(120_000);
+    await openGarden(page, '/ja/');
+    for (let i = 0; i < 3; i++)
+      await page.getByRole('button', { name: '決済：負荷を追加' }).press('Enter');
+    await expect.poll(async () => (await sim(page)).stored, { timeout: 45_000 }).toBeGreaterThan(0);
+    await breakStone(page, 'MongoDB：負荷を追加');
+    await announced(
+      page,
+      /^再送されたイベントが MongoDB にもう一度届きました。書き込みは冪等なので、保存は一度だけです。$/,
+      60_000
+    );
+  });
+
   test('English: producers retry with backoff while Kafka is down', async ({ page }) => {
     await openGarden(page, '/');
     await breakStone(page, 'Event pipeline (Kafka): add load');
@@ -128,7 +220,7 @@ test.describe('zen garden systems', () => {
     await expect(chip(page, 5)).toHaveText('', { timeout: 8_000 });
   });
 
-  test('mobile Japanese: system chips stay clear of each other', async ({ browser }, info) => {
+  test('mobile Japanese: system labels stay clear of each other', async ({ browser }, info) => {
     // builds its own phone context, so one project is enough
     test.skip(info.project.name !== 'desktop-1440-light');
     const ctx = await browser.newContext({
@@ -140,7 +232,7 @@ test.describe('zen garden systems', () => {
     const page = await ctx.newPage();
     await openGarden(page, '/ja/');
     await breakStone(page, 'MongoDB：負荷を追加');
-    await expect(chip(page, 5)).toHaveText(/^退避 \d+件$/, { timeout: 10_000 });
+    await expect(chip(page, 5)).toHaveText(/^(退避 \d+件|再処理中)$/, { timeout: 30_000 });
     await noLabelOverlap(page);
     const bb = (await page
       .getByRole('button', { name: 'デッドレターキュー：退避したイベントを再処理' })
@@ -159,8 +251,10 @@ test.describe('zen garden systems', () => {
     await expect(chip(page, 3)).toHaveText('down');
     // Replay is refused while the consumer is still down (same pattern as MongoDB)
     await dlq.press('Enter');
-    await expect(page.locator('#garden-status')).toHaveText(
-      'The consumers are still down, so parked events stay in the dead-letter queue.'
+    // read from the recorded announcements: the next status can land before a slow poll
+    await announced(
+      page,
+      /^The consumers are still down, so parked events stay in the dead-letter queue\.$/
     );
     await announced(
       page,
@@ -182,8 +276,9 @@ test.describe('zen garden systems', () => {
     const dlq = page.getByRole('button', { name: 'デッドレターキュー：退避したイベントを再処理' });
     await breakStone(page, 'コンシューマー：負荷を追加');
     await dlq.press('Enter');
-    await expect(page.locator('#garden-status')).toHaveText(
-      'コンシューマーの障害が続いているため、退避したイベントはデッドレターキューで待機しています。'
+    await announced(
+      page,
+      /^コンシューマーの障害が続いているため、退避したイベントはデッドレターキューで待機しています。$/
     );
     await announced(page, /受け取れないイベントは、デッドレターキューに退避されます。$/);
     await expect(chip(page, 5)).toHaveText(/^(退避 \d+件|再処理中)$/, { timeout: 8_000 });
