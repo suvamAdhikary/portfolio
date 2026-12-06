@@ -9,6 +9,7 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Checkout
@@ -36,6 +37,7 @@ jobs:
 
   link-check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs: check
 
     steps:
@@ -65,6 +67,7 @@ jobs:
 
   e2e:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     needs: check
 
     steps:
@@ -90,6 +93,7 @@ jobs:
 
       - name: Navigation & responsive e2e tests
         run: npm run test:e2e
+        timeout-minutes: 40
 
       - name: Upload Playwright report
         if: failure()
@@ -103,6 +107,7 @@ jobs:
 
   lighthouse:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: check
     if: github.event_name == 'pull_request'
 

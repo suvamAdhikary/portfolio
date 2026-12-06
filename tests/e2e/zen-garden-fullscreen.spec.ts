@@ -16,10 +16,22 @@ async function openGarden(page: Page, path = '/') {
   });
 }
 
-/** Behave like iPhone Safari: no element fullscreen. */
+/**
+ * Behave like iPhone Safari: no element fullscreen at all. Chromium ships both the standard and the
+ * webkit-prefixed API, so switch off both flags and both request methods. Stubbing only
+ * `fullscreenEnabled` (as before) left `webkitFullscreenEnabled` true: the page really went
+ * fullscreen in headless Chromium, and then `setViewportSize` threw "To resize minimized/maximized/
+ * fullscreen window, restore it to normal state first", and key presses stalled until the 60 s
+ * test timeout.
+ */
 async function noNativeFullscreen(page: Page) {
   await page.addInitScript(() => {
-    Object.defineProperty(document, 'fullscreenEnabled', { value: false, configurable: true });
+    for (const k of ['fullscreenEnabled', 'webkitFullscreenEnabled']) {
+      Object.defineProperty(document, k, { value: false, configurable: true });
+    }
+    for (const k of ['requestFullscreen', 'webkitRequestFullscreen']) {
+      Object.defineProperty(Element.prototype, k, { value: undefined, configurable: true });
+    }
   });
 }
 

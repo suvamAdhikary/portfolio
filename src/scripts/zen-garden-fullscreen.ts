@@ -54,8 +54,10 @@ export function createFullscreen(o: Opts): FullscreenCtl {
     document.head.appendChild(st);
   }
   const fsEl = () => doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+  // the standard flag wins where it exists (false = blocked by policy); the prefixed one is only
+  // for old WebKit, which has no standard flag
   const canNative = () =>
-    !!(doc.fullscreenEnabled || doc.webkitFullscreenEnabled) &&
+    !!(doc.fullscreenEnabled ?? doc.webkitFullscreenEnabled) &&
     !!(el.requestFullscreen || el.webkitRequestFullscreen);
   const canvas = () => root.querySelector('canvas');
   let full = false,
