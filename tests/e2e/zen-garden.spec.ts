@@ -99,7 +99,8 @@ test.describe('zen garden', () => {
     // five stones plus the dead-letter basin
     await expect(page.locator('#garden .zg-label')).toHaveCount(6);
     await expect(page.locator('#garden-status')).toHaveText('All systems steady.');
-    expect(await paintedRatio(page)).toBeGreaterThan(0.95);
+    // the CPU-lit terrain paints a moment after the section is ready (the static picture holds)
+    await expect.poll(() => paintedRatio(page), { timeout: 15_000 }).toBeGreaterThan(0.95);
 
     // The canvas box was reserved up front: initialising did not change the layout
     const box = await page.locator('[data-garden-root]').boundingBox();
@@ -165,8 +166,20 @@ test.describe('zen garden', () => {
   });
 });
 
+/**
+ * CI runners (and VMs, remote desktops, blocklisted GPUs) only have software GL (SwiftShader), which
+ * the garden deliberately treats as "no WebGL2" and answers with the light CPU-lit 2D terrain. The
+ * tests that exercise the real GL path opt in with this switch.
+ */
+async function forceGl(page: Page) {
+  await page.addInitScript(() => {
+    (window as unknown as { __ZG_FORCE_GL__: boolean }).__ZG_FORCE_GL__ = true;
+  });
+}
+
 test.describe('zen garden terrain', () => {
   test('lights the gravel in WebGL2 under the 2D layer', async ({ page }) => {
+    await forceGl(page);
     await page.goto('/');
     await scrollToGarden(page);
     await expect(page.locator('#garden')).toHaveAttribute('data-ready', 'true', {
@@ -183,6 +196,34 @@ test.describe('zen garden terrain', () => {
     expect(Math.round(glBox!.width)).toBe(Math.round(box!.width));
     expect(Math.round(glBox!.height)).toBe(Math.round(box!.height));
     expect(await paintedRatio(page)).toBeGreaterThan(0.95);
+  });
+
+  test('software WebGL is treated as no WebGL2: the light CPU-lit terrain is used', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const proto = WebGL2RenderingContext.prototype as unknown as Record<string, unknown>;
+      const getExt = WebGL2RenderingContext.prototype.getExtension;
+      const getParam = WebGL2RenderingContext.prototype.getParameter;
+      proto.getExtension = function (this: WebGL2RenderingContext, name: string) {
+        return name === 'WEBGL_debug_renderer_info'
+          ? { UNMASKED_RENDERER_WEBGL: 37446 }
+          : (getExt as (n: string) => unknown).call(this, name);
+      };
+      proto.getParameter = function (this: WebGL2RenderingContext, p: number) {
+        return p === 37446
+          ? 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)'
+          : getParam.call(this, p);
+      };
+    });
+    await page.goto('/');
+    await scrollToGarden(page);
+    await expect(page.locator('#garden')).toHaveAttribute('data-ready', 'true', {
+      timeout: 30_000,
+    });
+    await expect(page.locator('[data-garden-root]')).toHaveAttribute('data-terrain', '2d');
+    await expect(page.locator('[data-garden-root] canvas.zg-cpu')).toHaveCount(1);
+    await expect(page.locator('[data-garden-root] canvas.zg-gl:not(.zg-cpu)')).toHaveCount(0);
   });
 
   test('falls back to the 2D garden without WebGL2', async ({ page }) => {
@@ -272,7 +313,8 @@ test.describe('zen garden with reduced motion', () => {
     await expect(page.locator('#garden')).toHaveAttribute('data-ready', 'true', {
       timeout: 30_000,
     });
-    expect(await paintedRatio(page)).toBeGreaterThan(0.95);
+    // the CPU-lit terrain paints a moment after the section is ready (the static picture holds)
+    await expect.poll(() => paintedRatio(page), { timeout: 15_000 }).toBeGreaterThan(0.95);
     const frame = () => composite(page);
     const a = await frame();
     await page.waitForTimeout(800);

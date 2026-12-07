@@ -1015,6 +1015,24 @@ export function bakeMaps(s: TScene, k: number): Maps {
 const lampR = (s: TScene) => s.lamp.h * (s.dark ? 0.75 : 0.55);
 
 /* ---------------- GL ---------------- */
+/**
+ * Software GL (SwiftShader, llvmpipe, WARP) is what a browser falls back to when the GPU is
+ * blocklisted, missing or remote (VMs, remote desktops, CI). It is several times slower there than
+ * the CPU-lit 2D terrain, which is made for exactly that case: at 1440x900 a frame took ~200 ms
+ * against ~17 ms, enough to starve input. So software GL is treated as "no WebGL2" and the light
+ * path is used. `window.__ZG_FORCE_GL__` keeps the GL path reachable for tests.
+ */
+function isSoftwareGl(gl: WebGL2RenderingContext): boolean {
+  if ((window as unknown as { __ZG_FORCE_GL__?: boolean }).__ZG_FORCE_GL__) return false;
+  try {
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+    return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
+  } catch {
+    return false;
+  }
+}
+
 export function createTerrain(onLost: () => void): Terrain | null {
   const canvas = document.createElement('canvas');
   canvas.className = 'zg-gl';
@@ -1033,6 +1051,10 @@ export function createTerrain(onLost: () => void): Terrain | null {
     gl = null;
   }
   if (!gl || !gl.getExtension('EXT_color_buffer_float')) return null;
+  if (isSoftwareGl(gl)) {
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return null;
+  }
   const G = gl;
   const sh = (type: number, src: string) => {
     const s = G.createShader(type)!;

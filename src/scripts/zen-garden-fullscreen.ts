@@ -54,10 +54,34 @@ export function createFullscreen(o: Opts): FullscreenCtl {
     document.head.appendChild(st);
   }
   const fsEl = () => doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+  // the standard flag wins where it exists (false = blocked by policy); the prefixed one is only
+  // for old WebKit, which has no standard flag
   const canNative = () =>
-    !!(doc.fullscreenEnabled || doc.webkitFullscreenEnabled) &&
+    !!(doc.fullscreenEnabled ?? doc.webkitFullscreenEnabled) &&
     !!(el.requestFullscreen || el.webkitRequestFullscreen);
   const canvas = () => root.querySelector('canvas');
+  let inerted: HTMLElement[] = [];
+  /**
+   * Make the rest of the page inert while the garden is a modal dialog, so neither Tab nor a
+   * screen reader's virtual cursor can leave it (aria-modal alone is only a hint, and the Tab trap
+   * below only sees keyboard users). Live regions stay reachable so the status is still announced.
+   * Browsers without `inert` simply keep the Tab trap.
+   */
+  const lockPage = () => {
+    for (let n: HTMLElement = root; n.parentElement && n !== document.body; n = n.parentElement) {
+      for (const s of Array.from(n.parentElement.children)) {
+        if (s === n || !(s instanceof HTMLElement) || s.inert) continue;
+        if (/^(SCRIPT|STYLE|LINK|TEMPLATE)$/.test(s.tagName)) continue;
+        if (s.matches('[aria-live]') || s.querySelector('[aria-live]')) continue;
+        s.inert = true;
+        inerted.push(s);
+      }
+    }
+  };
+  const unlockPage = () => {
+    for (const s of inerted) s.inert = false;
+    inerted = [];
+  };
   let full = false,
     pushed = false,
     nativeOn = false,
@@ -117,6 +141,7 @@ export function createFullscreen(o: Opts): FullscreenCtl {
     root.setAttribute('aria-modal', 'true');
     root.setAttribute('aria-label', T.fullTitle);
     html.classList.add('zg-lock');
+    lockPage();
     const c = canvas();
     if (c) c.style.touchAction = 'none';
     label();
@@ -171,6 +196,7 @@ export function createFullscreen(o: Opts): FullscreenCtl {
     root.removeAttribute('aria-modal');
     root.removeAttribute('aria-label');
     html.classList.remove('zg-lock');
+    unlockPage();
     const c = canvas();
     if (c) c.style.touchAction = 'pan-y';
     spacer?.remove();

@@ -16,10 +16,22 @@ async function openGarden(page: Page, path = '/') {
   });
 }
 
-/** Behave like iPhone Safari: no element fullscreen. */
+/**
+ * Behave like iPhone Safari: no element fullscreen at all. Chromium ships both the standard and the
+ * webkit-prefixed API, so switch off both flags and both request methods. Stubbing only
+ * `fullscreenEnabled` (as before) left `webkitFullscreenEnabled` true: the page really went
+ * fullscreen in headless Chromium, and then `setViewportSize` threw "To resize minimized/maximized/
+ * fullscreen window, restore it to normal state first", and key presses stalled until the 60 s
+ * test timeout.
+ */
 async function noNativeFullscreen(page: Page) {
   await page.addInitScript(() => {
-    Object.defineProperty(document, 'fullscreenEnabled', { value: false, configurable: true });
+    for (const k of ['fullscreenEnabled', 'webkitFullscreenEnabled']) {
+      Object.defineProperty(document, k, { value: false, configurable: true });
+    }
+    for (const k of ['requestFullscreen', 'webkitRequestFullscreen']) {
+      Object.defineProperty(Element.prototype, k, { value: undefined, configurable: true });
+    }
   });
 }
 
@@ -93,6 +105,13 @@ test.describe('zen garden full screen', () => {
     await page.keyboard.press('Enter');
     await expect(root(page)).toHaveAttribute('data-fullscreen', 'true');
     await expect(trigger(page)).toBeFocused();
+    // the rest of the page is inert (nothing outside can be reached by keyboard or screen reader),
+    // but the live status region stays available so "Full screen" is still announced
+    expect(await page.locator('body [inert]').count()).toBeGreaterThan(0);
+    expect(await page.locator('body [inert]:is(#garden-status, :has([aria-live]))').count()).toBe(
+      0
+    );
+    expect(await root(page).evaluate((el) => !!el.closest('[inert]'))).toBe(false);
     // Tab around the whole ring: focus never leaves the garden
     const n = await root(page).locator('button').count();
     for (let i = 0; i < n + 2; i++) {
@@ -112,6 +131,7 @@ test.describe('zen garden full screen', () => {
     await page.keyboard.press('Enter');
     await expect(root(page)).not.toHaveAttribute('data-fullscreen', 'true');
     await expect(trigger(page)).toBeFocused();
+    expect(await page.locator('body [inert]').count()).toBe(0);
   });
 
   test('a tap on empty gravel opens it, and the browser back gesture closes it', async ({
@@ -239,6 +259,10 @@ test.describe('zen garden full screen', () => {
   test('the full-screen and CPU-terrain code load only on demand', async ({ page }) => {
     const urls: string[] = [];
     page.on('request', (r) => urls.push(r.url()));
+    // software GL (CI) would take the CPU path; this test is about the GL path
+    await page.addInitScript(() => {
+      (window as unknown as { __ZG_FORCE_GL__: boolean }).__ZG_FORCE_GL__ = true;
+    });
     await openGarden(page);
     await expect(root(page)).toHaveAttribute('data-terrain', 'webgl2');
     const has = (re: RegExp) => urls.some((u) => re.test(u));
