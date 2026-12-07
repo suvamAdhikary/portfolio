@@ -13,9 +13,9 @@ export default defineConfig({
   // Per-test budget. The slowest legitimate tests (garden season switcher, long scroll tours) take
   // ~25 s on a 2-worker CI runner, so 45 s leaves headroom but a stuck test fails fast.
   timeout: process.env.CI ? 45_000 : 60_000,
-  // Hard ceiling for the whole run on CI (the suite takes ~15-20 min on a hosted runner), so a hang
-  // can never again burn over an hour: Playwright stops, reports what it has, and the job fails.
-  globalTimeout: process.env.CI ? 35 * 60_000 : undefined,
+  // Hard ceiling per shard on CI (a shard takes well under 10 min on a hosted runner), so a hang can
+  // never again burn over an hour: Playwright stops, reports what it has, and the job fails.
+  globalTimeout: process.env.CI ? 20 * 60_000 : undefined,
   // A systemic break (as on 2026-12-05: 23 failures x 2 attempts x 60 s) fails fast instead of
   // grinding through every project.
   maxFailures: process.env.CI ? 10 : undefined,

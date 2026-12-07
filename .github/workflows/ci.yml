@@ -66,9 +66,15 @@ jobs:
           fail: true
 
   e2e:
+    name: e2e (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     needs: check
+    strategy:
+      # one failing shard must not hide the others' results
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
 
     steps:
       - name: Checkout
@@ -92,14 +98,14 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Navigation & responsive e2e tests
-        run: npm run test:e2e
-        timeout-minutes: 40
+        run: npx playwright test --shard=${{ matrix.shard }}/3
+        timeout-minutes: 25
 
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: |
             playwright-report/
             test-results/
