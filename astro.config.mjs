@@ -79,7 +79,7 @@ function inlineVitePreloadHelper() {
 
 /**
  * Astro will not inline a page script that uses dynamic `import()`, so the
- * garden boot file is emitted as a separate high-priority request. Lighthouse's
+ * garden (and world page) boot file is emitted as a separate high-priority request. Lighthouse's
  * `network-dependency-tree-insight` fails on any critical chain of length >= 2
  * (document + one script). Inline the boot script into the HTML and rewrite
  * its relative `import()` to `/_astro/...` so the canvas chunk stays lazy.
@@ -96,7 +96,12 @@ function inlineGardenBootScript() {
         if (!fs.existsSync(astroDir)) return;
         const bootFiles = fs
           .readdirSync(astroDir)
-          .filter((f) => f.startsWith('ZenGarden.astro_astro_type_script') && f.endsWith('.js'));
+          .filter(
+            (f) =>
+              (f.startsWith('ZenGarden.astro_astro_type_script') ||
+                f.startsWith('WorldPage.astro_astro_type_script')) &&
+              f.endsWith('.js')
+          );
         if (bootFiles.length === 0) return;
 
         /** @param {string} dirPath @returns {Generator<string>} */
@@ -128,7 +133,7 @@ function inlineGardenBootScript() {
           if (changed) fs.writeFileSync(htmlPath, html);
         }
         for (const boot of used) fs.unlinkSync(path.join(astroDir, boot));
-        if (used.size) logger.info(`Inlined garden boot script (${[...used].join(', ')})`);
+        if (used.size) logger.info(`Inlined boot scripts (${[...used].join(', ')})`);
       },
     },
   };

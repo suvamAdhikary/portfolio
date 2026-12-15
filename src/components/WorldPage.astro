@@ -1,0 +1,784 @@
+---
+// The portfolio world, phase 2: the Shinkansen line = Kafka (docs/world-plan.md).
+// Crawlable first: every system and decision is real, server-rendered text. The Canvas 2D
+// simulation (src/scripts/world-rail.ts) is a lazy chunk loaded after the page has loaded,
+// so the text never waits for it, and nothing here needs WebGL.
+import BaseLayout from '../layouts/BaseLayout.astro';
+import StickyNav from './StickyNav.astro';
+import CommandPalette from './CommandPalette.astro';
+import Footer from './Footer.astro';
+import { homePath, type Locale } from '../i18n/config';
+import { worldText, type Basis } from '../i18n/world';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const copy = worldText[locale];
+const gardenHref = `${homePath(locale)}#garden`;
+const planHref = 'https://github.com/suvamAdhikary/portfolio/blob/main/docs/world-plan.md';
+const config = { partitions: '3', policy: 'retry', delivery: 'alo', horizon: 'now' };
+const radioName = { partitions: 'wr-partitions', policy: 'wr-policy', delivery: 'wr-delivery' };
+const nextId = (i: number) =>
+  i + 1 < copy.moments.length ? `moment-${copy.moments[i + 1].id}` : 'next-stops';
+const badgeClass: Record<Basis, string> = {
+  experience: 'wr-badge wr-badge-exp',
+  partly: 'wr-badge wr-badge-partly',
+  general: 'wr-badge wr-badge-general',
+};
+const stats = [
+  ['produced', copy.counters.produced],
+  ['processed', copy.counters.processed],
+  ['lag', copy.counters.lag],
+  ['retries', copy.counters.retries],
+  ['dlq', copy.counters.dlq],
+  ['replayed', copy.counters.replayed],
+  ['dupes', copy.counters.dupes],
+  ['order', copy.counters.order],
+] as const;
+const lineColors = ['#2f6fb5', '#2e8b57', '#c8642a'];
+const lineName = (i: number) => copy.canvas.line.replace('{n}', String(i));
+const stationName = (id: string) => copy.canvas.station.replace('{n}', id);
+---
+
+<BaseLayout title={copy.title} description={copy.description} locale={locale}>
+  <StickyNav />
+  <CommandPalette />
+
+  <main class="relative overflow-hidden" data-world>
+    <div class="container mx-auto px-4 sm:px-6 lg:px-8 pt-28 pb-16">
+      <nav class="max-w-5xl mx-auto mb-6" aria-label={copy.back}>
+        <a
+          href={gardenHref}
+          class="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-primary-700 dark:text-primary-300 hover:underline"
+        >
+          <span aria-hidden="true">←</span>
+          {copy.back}
+        </a>
+      </nav>
+
+      <header class="max-w-5xl mx-auto mb-10">
+        <p class="text-sm font-mono text-primary-700 dark:text-primary-300 tracking-wider uppercase mb-3">
+          {copy.eyebrow}
+        </p>
+        <h1 class="text-3xl sm:text-4xl lg:text-5xl font-bold leading-tight tracking-tight text-balance">
+          {copy.heading}
+        </h1>
+        <p class="mt-5 text-lg text-gray-700 dark:text-gray-300 leading-relaxed max-w-3xl">
+          {copy.intro}
+        </p>
+      </header>
+
+      <section class="max-w-5xl mx-auto" aria-labelledby="line-title" id="line">
+        <h2 id="line-title" class="text-2xl sm:text-3xl font-bold mb-2">
+          {copy.stageTitle}
+        </h2>
+        <p class="text-gray-700 dark:text-gray-300 mb-4 max-w-3xl">{copy.stageHint}</p>
+
+        <figure
+          class="zg-garden wr-stage m-0"
+          data-world-root
+          data-world-text={JSON.stringify(copy.canvas)}
+          data-world-config={JSON.stringify(config)}
+        >
+          <div class="wr-canvas-wrap" data-world-canvas-wrap>
+            <svg
+              class="wr-static"
+              viewBox="0 0 800 450"
+              preserveAspectRatio="xMidYMid meet"
+              aria-hidden="true"
+              focusable="false"
+            >
+              {[0, 1, 2].map((i) => (
+                <g>
+                  <line
+                    x1="60"
+                    x2="740"
+                    y1={110 + i * 90}
+                    y2={110 + i * 90}
+                    stroke="currentColor"
+                    stroke-opacity="0.45"
+                    stroke-width="8"
+                    stroke-dasharray="2 7"
+                  />
+                  <line
+                    x1="60"
+                    x2="140"
+                    y1={110 + i * 90}
+                    y2={110 + i * 90}
+                    stroke={lineColors[i]}
+                    stroke-width="5"
+                  />
+                  <text x="150" y={96 + i * 90} class="wr-svg-label">
+                    {lineName(i)}
+                  </text>
+                  {[0, 1, 2].map((k) => (
+                    <rect
+                      x={330 + k * 46 + i * 18}
+                      y={103 + i * 90}
+                      width="34"
+                      height="14"
+                      rx="5"
+                      fill="#fbfaf6"
+                      stroke={lineColors[i]}
+                      stroke-width="2"
+                    />
+                  ))}
+                </g>
+              ))}
+              <rect x="600" y="88" width="22" height="134" rx="4" fill="#efe2c8" stroke="#b5452f" />
+              <text x="634" y="160" class="wr-svg-label">
+                {stationName('A')}
+              </text>
+              <rect x="600" y="268" width="22" height="44" rx="4" fill="#efe2c8" stroke="#b5452f" />
+              <text x="634" y="295" class="wr-svg-label">
+                {stationName('B')}
+              </text>
+              <rect x="520" y="370" width="80" height="36" rx="6" fill="#f6e4dc" stroke="#b5452f" />
+              <text x="532" y="394" fill="#b5452f" class="wr-svg-label">
+                〒
+              </text>
+              <text x="612" y="394" class="wr-svg-label">
+                {copy.canvas.postOffice}
+              </text>
+            </svg>
+            <canvas role="img" aria-label={copy.canvasLabel}></canvas>
+            <button
+              type="button"
+              class="zg-fs wr-fs"
+              data-world-action="fullscreen"
+              aria-label={copy.canvas.expand}
+              title={copy.canvas.expand}
+              hidden
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+                <path
+                  d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                ></path>
+              </svg>
+            </button>
+          </div>
+          <div class="wr-hud" data-world-hud role="group" aria-label={copy.controls.group} hidden>
+            <button type="button" data-world-action="play" aria-pressed="false">
+              {copy.canvas.pause}
+            </button>
+            <button type="button" data-world-action="step" hidden>
+              {copy.controls.step}
+            </button>
+            <button type="button" data-world-action="rush">
+              {copy.controls.rush}
+            </button>
+            <button type="button" data-world-action="poison">
+              {copy.controls.poison}
+            </button>
+            <button type="button" data-world-action="station">
+              {copy.canvas.stop}
+            </button>
+            <button type="button" data-world-action="replay">
+              {copy.controls.replay}
+            </button>
+          </div>
+          <dl class="wr-stats" data-world-stats hidden>
+            {stats.map(([key, name]) => (
+              <div>
+                <dt>{name}</dt>
+                <dd data-world-stat={key}>0</dd>
+              </div>
+            ))}
+          </dl>
+          <noscript>
+            <p class="wr-noscript">{copy.noscript}</p>
+          </noscript>
+        </figure>
+        <p class="wr-note text-gray-600 dark:text-gray-400" data-world-note hidden>
+          {copy.counters.note}
+        </p>
+        <p
+          class="wr-status text-gray-700 dark:text-gray-300"
+          id="world-status"
+          aria-live="polite"
+        ></p>
+      </section>
+
+      <section class="max-w-5xl mx-auto mt-16" aria-labelledby="how-title" id="how">
+        <h2 id="how-title" class="text-2xl sm:text-3xl font-bold mb-3">
+          {copy.systemsTitle}
+        </h2>
+        <p class="text-sm text-gray-600 dark:text-gray-400 max-w-3xl mb-6">{copy.badgeNote}</p>
+        <div class="grid gap-5 md:grid-cols-2">
+          {copy.systems.map((s) => (
+            <article class="wr-card" id={`system-${s.id}`} aria-labelledby={`system-${s.id}-title`}>
+              <h3 id={`system-${s.id}-title`} class="text-lg font-semibold">
+                {s.title}
+              </h3>
+              <p class={badgeClass[s.basis]}>{copy.badges[s.basis]}</p>
+              <p class="mt-2 text-gray-700 dark:text-gray-300 leading-relaxed">{s.body}</p>
+              {s.note && (
+                <p class="mt-2 text-sm text-gray-600 dark:text-gray-400 leading-relaxed">
+                  {s.note}
+                </p>
+              )}
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section
+        class="max-w-5xl mx-auto mt-16"
+        aria-labelledby="decisions-title"
+        id="decisions"
+        data-world-decisions
+      >
+        <h2 id="decisions-title" class="text-2xl sm:text-3xl font-bold mb-3">
+          {copy.decisionsTitle}
+        </h2>
+        <p class="text-gray-700 dark:text-gray-300 max-w-3xl">{copy.decisionsIntro}</p>
+        <p class="mt-2">
+          <a class="wr-skip" href="#next-stops">
+            {copy.skipAll}
+          </a>
+        </p>
+
+        <fieldset class="wr-horizon">
+          <legend>{copy.horizonLegend}</legend>
+          {(['now', 'later'] as const).map((h) => (
+            <label class="wr-pill">
+              <input
+                type="radio"
+                name="wr-horizon"
+                value={h}
+                checked={h === 'now'}
+                data-label={copy.horizon[h]}
+              />
+              <span>{copy.horizon[h]}</span>
+            </label>
+          ))}
+          <span class="text-sm text-gray-600 dark:text-gray-400">{copy.laterNote}</span>
+        </fieldset>
+
+        <div class="grid gap-6 mt-6">
+          {copy.moments.map((m, i) => (
+            <article
+              class="wr-card wr-moment"
+              id={`moment-${m.id}`}
+              aria-labelledby={`moment-${m.id}-title`}
+            >
+              <h3 id={`moment-${m.id}-title`} class="text-xl font-semibold" tabindex="-1">
+                {m.title}
+              </h3>
+              <p class={badgeClass[m.basis]}>{copy.badges[m.basis]}</p>
+              <fieldset class="mt-3">
+                <legend class="text-gray-700 dark:text-gray-300">{m.scenario}</legend>
+                <div class="wr-options">
+                  {m.options.map((o) => (
+                    <label class="wr-option">
+                      <span class="wr-option-head">
+                        <input
+                          type="radio"
+                          name={radioName[m.setting]}
+                          value={o.value}
+                          checked={o.value === m.defaultValue}
+                          data-label={o.label}
+                        />
+                        <span class="font-semibold">{o.label}</span>
+                        <span class="wr-running">{copy.running}</span>
+                      </span>
+                      <span class="wr-horizon-text wr-now">
+                        <strong>{copy.nowLabel}:</strong> {o.now}
+                      </span>
+                      <span class="wr-horizon-text wr-later">
+                        <strong>{copy.laterLabel}:</strong> {o.later}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <p class="wr-pick">
+                <strong>{copy.pickLabel}:</strong> {m.pick}
+              </p>
+              <p class="mt-3">
+                <a class="wr-skip" href={`#${nextId(i)}`}>
+                  {copy.skip}
+                </a>
+              </p>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section class="max-w-5xl mx-auto mt-16" aria-labelledby="next-stops-title" id="next-stops">
+        <h2 id="next-stops-title" class="text-2xl sm:text-3xl font-bold mb-3" tabindex="-1">
+          {copy.nextTitle}
+        </h2>
+        <p class="text-gray-700 dark:text-gray-300 max-w-3xl">{copy.next}</p>
+        <p class="mt-3 flex flex-wrap gap-x-6">
+          <a
+            href={planHref}
+            class="inline-flex min-h-11 items-center font-medium text-primary-700 dark:text-primary-300 hover:underline"
+          >
+            {copy.planLink}
+          </a>
+          <a
+            href={gardenHref}
+            class="inline-flex min-h-11 items-center font-medium text-primary-700 dark:text-primary-300 hover:underline"
+          >
+            {copy.back}
+          </a>
+        </p>
+      </section>
+    </div>
+  </main>
+  <Footer />
+</BaseLayout>
+
+<script>
+  // Load the simulation after the page has loaded and the main thread is idle: the text above is
+  // already complete, so the canvas never delays it. The chunk is only ever imported here.
+  import type { WorldCtl, WorldConfig } from '../scripts/world-rail';
+
+  const root = document.querySelector<HTMLElement>('[data-world-root]');
+  const decisions = document.querySelector<HTMLElement>('[data-world-decisions]');
+  const status = document.getElementById('world-status');
+  const settings: Record<string, keyof WorldConfig> = {
+    'wr-partitions': 'partitions',
+    'wr-policy': 'policy',
+    'wr-delivery': 'delivery',
+    'wr-horizon': 'horizon',
+  };
+  const checked = (name: string) =>
+    document.querySelector<HTMLInputElement>(`input[name="${name}"]:checked`)?.value;
+
+  const whenIdle = (cb: () => void) =>
+    typeof window.requestIdleCallback === 'function'
+      ? window.requestIdleCallback(cb, { timeout: 1500 })
+      : setTimeout(cb, 100);
+
+  const boot = async () => {
+    if (!root) return;
+    try {
+      const { mountWorld } = await import('../scripts/world-rail');
+      const text = JSON.parse(root.dataset.worldText ?? '{}');
+      const base = JSON.parse(root.dataset.worldConfig ?? '{}') as WorldConfig;
+      const config = { ...base };
+      for (const [name, key] of Object.entries(settings)) {
+        const v = checked(name);
+        if (v) (config as Record<string, string>)[key] = v;
+      }
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const ctl: WorldCtl = mountWorld(root, { text, status, config, reduced });
+      root
+        .querySelectorAll<HTMLElement>('[data-world-hud], [data-world-stats], .wr-fs')
+        .forEach((el) => (el.hidden = false));
+      document.querySelector<HTMLElement>('[data-world-note]')?.removeAttribute('hidden');
+      if (decisions) {
+        decisions.dataset.worldLive = 'true';
+        decisions.dataset.horizon = config.horizon;
+      }
+      document.addEventListener('change', (e) => {
+        const input = e.target as HTMLInputElement;
+        const key = settings[input?.name];
+        if (!key || !input.checked) return;
+        if (key === 'horizon') {
+          if (decisions) decisions.dataset.horizon = input.value;
+          ctl.set(
+            { horizon: input.value as WorldConfig['horizon'] },
+            input.value === 'later' ? text.sayHorizonLater : text.sayHorizonNow
+          );
+          return;
+        }
+        ctl.set(
+          { [key]: input.value } as Partial<WorldConfig>,
+          String(text.sayChoice).replace('{n}', input.dataset.label ?? input.value)
+        );
+      });
+    } catch (err) {
+      // Keep the static picture and the full text if Canvas 2D or the chunk is unavailable.
+      console.warn('World simulation did not start:', err);
+    }
+  };
+
+  if (document.readyState === 'complete') whenIdle(boot);
+  else window.addEventListener('load', () => whenIdle(boot), { once: true });
+</script>
+
+<style is:global>
+  .wr-stage {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    width: 100%;
+    color: #6b5d4d;
+  }
+  .dark .wr-stage {
+    color: #b9b3c9;
+  }
+  .wr-canvas-wrap {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    max-height: min(72svh, 620px);
+    min-height: 260px;
+    border-radius: 1.25rem;
+    overflow: hidden;
+    background: #f3eee2;
+    box-shadow:
+      0 1px 2px rgb(0 0 0 / 0.06),
+      0 12px 32px -18px rgb(40 30 15 / 0.35);
+  }
+  .dark .wr-canvas-wrap {
+    background: #171b2c;
+    box-shadow:
+      0 0 0 1px rgb(255 255 255 / 0.08),
+      0 16px 40px -20px rgb(0 0 0 / 0.8);
+  }
+  @media (max-width: 560px) {
+    .wr-canvas-wrap {
+      aspect-ratio: 3 / 4;
+      max-height: 78svh;
+      border-radius: 1rem;
+    }
+  }
+  @media (max-height: 500px) and (orientation: landscape) {
+    .wr-canvas-wrap {
+      aspect-ratio: auto;
+      height: 76svh;
+    }
+  }
+  .wr-canvas-wrap canvas,
+  .wr-static {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .wr-static {
+    padding: 4%;
+  }
+  .wr-svg-label {
+    font:
+      600 18px system-ui,
+      sans-serif;
+    fill: currentColor;
+  }
+  [data-world-root][data-ready] .wr-static {
+    display: none;
+  }
+  [data-world-root]:not([data-ready]) canvas {
+    visibility: hidden;
+  }
+  .wr-fs {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 50%;
+    cursor: pointer;
+    color: #3a2f20;
+    background: rgb(247 241 226 / 0.88);
+    box-shadow:
+      0 1px 3px rgb(40 30 15 / 0.3),
+      0 0 0 1px rgb(58 44 28 / 0.18);
+  }
+  .dark .wr-fs {
+    color: #efe6d2;
+    background: rgb(36 40 62 / 0.92);
+    box-shadow:
+      0 1px 3px rgb(0 0 0 / 0.5),
+      0 0 0 1px rgb(255 238 200 / 0.3);
+  }
+  .wr-fs[hidden] {
+    display: none;
+  }
+  .wr-hud {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .wr-hud[hidden],
+  .wr-stats[hidden] {
+    display: none;
+  }
+  .wr-hud button {
+    min-height: 44px;
+    padding: 0.4rem 0.9rem;
+    border-radius: 999px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: #2a2318;
+    background: #fbf7ec;
+    border: 1px solid rgb(70 55 35 / 0.3);
+    cursor: pointer;
+  }
+  .wr-hud button:hover {
+    background: #f3ead4;
+  }
+  .dark .wr-hud button {
+    color: #ece6d6;
+    background: #23283d;
+    border-color: rgb(255 240 210 / 0.25);
+  }
+  .dark .wr-hud button:hover {
+    background: #2d3350;
+  }
+  .wr-hud button[hidden] {
+    display: none;
+  }
+  .wr-stage button:focus-visible,
+  .wr-option:has(input:focus-visible),
+  .wr-pill:has(input:focus-visible),
+  .wr-skip:focus-visible {
+    outline: 2px dashed currentColor;
+    outline-offset: 3px;
+  }
+  .wr-stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.5rem;
+    margin: 0;
+  }
+  @media (max-width: 640px) {
+    .wr-stats {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  .wr-stats div {
+    padding: 0.4rem 0.6rem;
+    border-radius: 0.6rem;
+    background: rgb(120 100 70 / 0.08);
+  }
+  .dark .wr-stats div {
+    background: rgb(255 255 255 / 0.05);
+  }
+  .wr-stats dt {
+    font-size: 0.75rem;
+    color: #4a4033;
+  }
+  .dark .wr-stats dt {
+    color: #c9c2d6;
+  }
+  .wr-stats dd {
+    margin: 0;
+    font: 700 1.05rem/1.3 var(--font-mono, ui-monospace, monospace);
+    color: #1f1a12;
+  }
+  .dark .wr-stats dd {
+    color: #f3eee2;
+  }
+  .wr-note,
+  .wr-status {
+    font-size: 0.8rem;
+    margin-top: 0.5rem;
+  }
+  .wr-status:empty {
+    display: none;
+  }
+  .wr-noscript {
+    margin: 0;
+    font-size: 0.9rem;
+  }
+  /* full screen (the garden's overlay): canvas fills, controls stay reachable */
+  .wr-stage.zg-full,
+  .wr-stage:fullscreen {
+    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+      max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    background: #f3eee2;
+    overflow: auto;
+  }
+  .dark .wr-stage.zg-full,
+  .dark .wr-stage:fullscreen {
+    background: #171b2c;
+  }
+  .wr-stage.zg-full .wr-canvas-wrap,
+  .wr-stage:fullscreen .wr-canvas-wrap {
+    flex: 1 1 auto;
+    aspect-ratio: auto;
+    max-height: none;
+    min-height: 200px;
+    height: auto;
+  }
+  .wr-stage.zg-full .wr-stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.3rem;
+  }
+  .wr-stage.zg-full .wr-stats div {
+    padding: 0.2rem 0.4rem;
+  }
+  .wr-stage.zg-full .wr-stats dt {
+    font-size: 0.65rem;
+    line-height: 1.2;
+  }
+  .wr-stage.zg-full .wr-stats dd {
+    font-size: 0.9rem;
+  }
+  .wr-card {
+    border-radius: 1rem;
+    border: 1px solid rgb(120 100 70 / 0.22);
+    padding: 1.1rem 1.25rem;
+    background: rgb(255 255 255 / 0.6);
+  }
+  .dark .wr-card {
+    border-color: rgb(255 255 255 / 0.1);
+    background: rgb(17 24 39 / 0.6);
+  }
+  .wr-badge {
+    display: inline-block;
+    margin-top: 0.4rem;
+    padding: 0.1rem 0.6rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+  .wr-badge-exp {
+    color: #14532d;
+    background: #dcfce7;
+  }
+  .wr-badge-partly {
+    color: #1e3a8a;
+    background: #dbeafe;
+  }
+  .wr-badge-general {
+    color: #374151;
+    background: #e5e7eb;
+  }
+  .dark .wr-badge-exp {
+    color: #bbf7d0;
+    background: rgb(22 101 52 / 0.45);
+  }
+  .dark .wr-badge-partly {
+    color: #bfdbfe;
+    background: rgb(30 64 175 / 0.45);
+  }
+  .dark .wr-badge-general {
+    color: #e5e7eb;
+    background: rgb(75 85 99 / 0.55);
+  }
+  .wr-horizon {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin-top: 1.25rem;
+    border: 0;
+    padding: 0;
+  }
+  .wr-horizon legend {
+    float: left;
+    margin-right: 0.5rem;
+    font-weight: 600;
+  }
+  .wr-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 44px;
+    padding: 0 0.9rem;
+    border-radius: 999px;
+    border: 1px solid rgb(120 100 70 / 0.35);
+    cursor: pointer;
+  }
+  .wr-pill:has(input:checked) {
+    background: rgb(181 69 47 / 0.12);
+    border-color: #b5452f;
+  }
+  .wr-moment fieldset {
+    border: 0;
+    padding: 0;
+    margin-inline: 0;
+  }
+  .wr-moment legend {
+    margin-bottom: 0.6rem;
+  }
+  .wr-options {
+    display: grid;
+    gap: 0.75rem;
+  }
+  @media (min-width: 768px) {
+    .wr-options {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+  .wr-option {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    padding: 0.8rem 1rem;
+    border-radius: 0.8rem;
+    border: 1px solid rgb(120 100 70 / 0.3);
+    cursor: pointer;
+    line-height: 1.55;
+  }
+  .wr-option:has(input:checked) {
+    border-color: #b5452f;
+    box-shadow: inset 0 0 0 1px #b5452f;
+  }
+  .wr-option-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 44px;
+  }
+  .wr-option input,
+  .wr-pill input {
+    width: 1.1rem;
+    height: 1.1rem;
+    accent-color: #b5452f;
+  }
+  .wr-running {
+    display: none;
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 0.05rem 0.5rem;
+    border-radius: 999px;
+    color: #7c2d12;
+    background: #ffedd5;
+  }
+  .dark .wr-running {
+    color: #fed7aa;
+    background: rgb(124 45 18 / 0.5);
+  }
+  [data-world-live] .wr-option:has(input:checked) .wr-running {
+    display: inline-block;
+  }
+  .wr-horizon-text {
+    font-size: 0.92rem;
+    color: inherit;
+  }
+  [data-horizon='now'] .wr-later,
+  [data-horizon='later'] .wr-now {
+    display: none;
+  }
+  .wr-pick {
+    margin-top: 0.9rem;
+    font-size: 0.92rem;
+    line-height: 1.6;
+    padding-left: 0.8rem;
+    border-left: 3px solid #b5452f;
+  }
+  .wr-skip {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    font-size: 0.9rem;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  :lang(ja) .wr-card,
+  :lang(ja) .wr-stage,
+  :lang(ja) .wr-moment {
+    font-family:
+      'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Noto Sans CJK JP',
+      'Yu Gothic UI', Meiryo, var(--font-sans), sans-serif;
+  }
+</style>

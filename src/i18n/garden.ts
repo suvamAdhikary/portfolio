@@ -12,6 +12,8 @@ export interface GardenSectionText {
   intro: string;
   caption: string;
   hint: string;
+  /** Small link under the garden to the full-screen world (`/world/`). */
+  worldLink: string;
   seasonGroup: string;
   canvasLabel: string;
   /** Season button labels; `null` keeps the English name next to the kanji. */
@@ -29,6 +31,7 @@ const en: GardenSectionText = {
   caption:
     'Each stone is a kind of system I build. Events flow from producers through Kafka to consumers, staying calm under load and recovering from failure. Break a stone to see consumer lag, retries, backpressure and the dead-letter queue at work. Watch the design choices too: Kafka keeps order within each partition, a consumer group splits the partitions, the GraphQL gateway joins answers from its subgraphs, and MongoDB writes are idempotent, so a retried event is saved once.',
   hint: 'Drag to rake the sand. Tap a stone to add load, hold it to break it.',
+  worldLink: 'Explore the wider world: the Shinkansen line',
   seasonGroup: 'Season',
   canvasLabel:
     'A top-down Japanese rock garden that changes with the seasons: raked sand, moss islands with stones, streams carrying floating lanterns, a koi pond with a red bridge, a snow-viewing stone lantern, a stone water basin that stands for the dead-letter queue, and a seasonal tree. Each stone stands for a real system: Payments and a GraphQL gateway send lanterns, standing for events, down the streams into the Kafka pond, then on to Consumers and into the MongoDB pond. Kafka sends each event down one of three partition channels in order, two consumers share the partitions, the gateway asks three small subgraph stones and joins their answers, and a repeated event is saved only once.',
@@ -45,6 +48,7 @@ const ja: GardenSectionText = {
   caption:
     'それぞれの石が、私が手がけてきたシステムを表しています。イベントはプロデューサーから Kafka を経てコンシューマーへ流れ、MongoDB に届きます。負荷が急に高まっても滞らず、障害が起きても欠損なく復旧する。そんな設計を目指しています。石を止めると、コンシューマーのラグ、再送、バックプレッシャー、デッドレターキューの動きを確かめられます。設計上の判断も見えます。Kafka はパーティションごとに順序を保ち、コンシューマーグループがパーティションを分担し、GraphQL ゲートウェイはサブグラフの結果をまとめて返します。MongoDB への書き込みは冪等なので、再送されたイベントも一度だけ保存されます。',
   hint: '砂をなぞると砂紋が描けます。石をタップで負荷を追加、長押しで障害を再現できます。',
+  worldLink: '庭の先の世界へ：新幹線の路線を見る',
   seasonGroup: '季節',
   canvasLabel:
     '季節とともに移ろう枯山水を上から見た図。砂紋、三尊石組を据えた苔の島、灯籠を運ぶ流れ、朱塗りの橋がかかる鯉の池、雪見灯籠、デッドレターキューを表すつくばい、季節の木があります。石はそれぞれ実際のシステムを表し、決済と GraphQL ゲートウェイがイベントを表す灯籠を流れに乗せて Kafka の池へ送り、そこからコンシューマーを経て MongoDB の池へ届けます。Kafka は3つのパーティションの流れでイベントを順番どおりに運び、2つのコンシューマーがパーティションを分担します。ゲートウェイは3つの小さなサブグラフの石に問い合わせて結果をまとめ、同じイベントが重ねて届いても保存は一度だけです。',

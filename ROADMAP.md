@@ -282,6 +282,21 @@ Asked for: v4 "looks like a boring game"; make the idle garden read as a real ka
 - [x] Lighthouse on the box (local preview, 1 run each): `/` and `/ja/` desktop and mobile 100/100/100/100, CLS 0, TBT 0 ms (Lighthouse does not scroll to the garden, so the lazy garden chunk is not measured)
 - [ ] Suvam to review the new Japanese notes and the idempotency line
 
+**Portfolio world, Phase 2: the Shinkansen line = Kafka (2026-12-06, prepared on the box as `feat/world-rail`, patch only)**
+
+Asked for: "Ok start and save the plan as doc and push it together with next big change". The full plan is now in the repo: [`docs/world-plan.md`](docs/world-plan.md) (places → systems, decision moments, roles, honesty rule, perf budget, phases 1–5). Phase 2 basis badges were confirmed on 2026-12-06: partitions, the consumer group, backpressure and the 1-vs-3 partitions decision are Partly mine; lag, retries, the DLQ, the retries decision and the delivery decision (he has used both) are From my work. The "When I'd pick" notes remain drafts.
+
+- [x] New pages `/world/` and `/ja/world/` (`src/components/WorldPage.astro`, strings in `src/i18n/world.ts`, Japanese in です/ます): a Shinkansen line that behaves like a Kafka topic, drawn on plain Canvas 2D (`src/scripts/world-rail.ts`, no WebGL). Keys route to lines (partitions) and keep their order within a line; two stations form a consumer group (range assignment, rebalance pause when one stops); lag builds on the platform; failing trains retry with backoff (0.5 s, 1 s, 2 s) and then go to the post office (DLQ), which can be replayed; a full platform pauses fetching (backpressure); at-least-once duplicates are dropped by an idempotent store
+- [x] Three decision moments (partitions 1 vs 3, retry in place vs DLQ, at-least-once + idempotency vs exactly-once), each with "now" and "a year later" (simulated 3× traffic, 4× keys). No score, every moment is skippable, native radio fieldsets, and each choice changes the running simulation and is announced in `aria-live`
+- [x] Honesty: each system and moment has a basis badge ("From my work", "Partly mine", "General architecture"); all numbers on the page are simulation counts, not production metrics; no PostgreSQL, AI-agent or LangGraph claims
+- [x] Crawlable first: every heading, system explanation, both options and both horizons are server-rendered HTML and readable without JS (a static SVG schematic stands in for the canvas). The simulation is its own lazy chunk (`world-rail`, 6.7 KB gzipped), imported after load in idle time; full screen reuses the garden's lazy `zen-garden-fullscreen` controller (overlay + Fullscreen API, focus trap, Esc/back)
+- [x] Portrait and landscape layouts (the line turns vertical when the stage is taller than wide), 2x DPR cap, pauses when hidden or off-screen; reduced motion shows a still frame with a Step button
+- [x] SEO: own title and description, canonical, hreflang en/ja/x-default, both URLs in the sitemap
+- [x] Entry: one small link under the home garden ("Explore the wider world: the Shinkansen line" / 庭の先の世界へ：新幹線の路線を見る); nothing else on the home page changes. Home first load: `/` +498 B raw (+103 B gzipped), `/ja/` +508 B raw (+110 B gzipped), from the link and the shared Tailwind CSS; no world JS on the home page and the garden chunks are unchanged
+- [x] Playwright: new `tests/e2e/world.spec.ts` (text without JS in EN + JA, title/description/canonical/hreflang, canvas mounts and runs, keyboard decision moment + horizon + skip link, lazy chunk, home never loads the world chunk, retry → DLQ → replay, station stop rebalances, reduced-motion still frame, full screen open/close); `seo.spec.ts` sitemap count now includes the two world URLs
+- [x] Phase 2 basis badges confirmed on 2026-12-06 (partitions, consumer group, backpressure and the partitions decision are Partly mine; lag, retries, DLQ, the retries decision and the delivery decision are From my work)
+- [ ] Suvam to rewrite the "When I'd pick" notes and review the Japanese wording
+
 ---
 
 ### 📋 Next
@@ -480,4 +495,4 @@ Missing / proposed fixes:
 - Move completed items from "Next" to "Done" with completion date
 - Update project URLs section as deployment progresses
 
-**Last Updated:** 2026-11-26
+**Last Updated:** 2026-12-06

@@ -177,8 +177,13 @@ test.describe('SEO: sitemap', () => {
   test('every page has <lastmod> and hreflang alternates', async ({ request }) => {
     const xml = await (await request.get('/sitemap-0.xml')).text();
     const urls = [...xml.matchAll(/<url>([\s\S]*?)<\/url>/g)].map((m) => m[1]);
-    expect(urls).toHaveLength(PAGES.length);
-    for (const p of PAGES) {
+    // + the portfolio world (`/world/`, `/ja/world/`), which has no JSON-LD or own OG card yet
+    const WORLD = [
+      { path: '/world/', locale: 'en', og: '/og/home-en.png', kind: 'home' },
+      { path: '/ja/world/', locale: 'ja', og: '/og/home-ja.png', kind: 'home' },
+    ] satisfies Page[];
+    expect(urls).toHaveLength(PAGES.length + WORLD.length);
+    for (const p of [...PAGES, ...WORLD]) {
       const entry = urls.find((u) => u.includes(`<loc>${SITE}${p.path}</loc>`));
       expect(entry, p.path).toBeTruthy();
       const lastmod = entry!.match(/<lastmod>([^<]+)<\/lastmod>/)?.[1];
