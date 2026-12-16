@@ -10,3 +10,5 @@
 ^https?://(www\.)?linkedin\.com/
 ^https://github\.com/suvamAdhikary/?$
 ^mailto:
+# This repo's own docs linked from the site: a doc added in a PR is only on main after merge
+^https://github\.com/suvamAdhikary/portfolio/blob/main/docs/

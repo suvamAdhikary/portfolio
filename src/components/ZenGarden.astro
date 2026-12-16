@@ -5,7 +5,7 @@
 // the page has loaded, until the canvas has drawn (<template>, so it never competes with LCP).
 import { getImage } from 'astro:assets';
 import ZenGardenPicture from './ZenGardenPicture.astro';
-import { localeFromPath } from '../i18n/config';
+import { localeFromPath, localizePath } from '../i18n/config';
 import { gardenText } from '../i18n/garden';
 
 const locale = localeFromPath(Astro.url.pathname);
@@ -103,6 +103,16 @@ const kanjiOnly = copy.seasons !== null;
     </span>
   </div>
   <p class="zg-status text-gray-700 dark:text-gray-300" id="garden-status" aria-live="polite"></p>
+  <p class="mt-2 text-sm">
+    <a
+      href={localizePath('/world/', locale)}
+      class="inline-flex min-h-11 items-center gap-2 font-medium text-primary-700 dark:text-primary-300 hover:underline"
+      data-world-link
+    >
+      {copy.worldLink}
+      <span aria-hidden="true">→</span>
+    </a>
+  </p>
 </section>
 
 <script>

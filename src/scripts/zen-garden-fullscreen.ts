@@ -17,7 +17,8 @@ export interface FullscreenCtl {
 interface Opts {
   root: HTMLElement;
   html: HTMLElement;
-  T: GardenText;
+  /** only the full-screen strings are used (the world page passes its own) */
+  T: Pick<GardenText, 'expand' | 'collapse' | 'fullTitle' | 'fullOn' | 'fullOff'>;
   say: (t: string) => void;
   /** the expand button that already sits in the garden (becomes the close button) */
   btn: HTMLButtonElement;
