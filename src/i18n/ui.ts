@@ -45,7 +45,7 @@ const en = {
     title: null as string | null,
     tagline: null as string | null,
     city: null as string | null,
-    years: '4.5+ years experience',
+    years: '5+ years experience',
     resume: 'Download Resume',
     /** Locale's own résumé PDF; null falls back to the English one (data/profile.json). */
     resumeHref: null as string | null,
@@ -78,7 +78,7 @@ const en = {
     titleHighlight: 'production systems',
     titleAfter: 'that scale',
     paragraphs: [
-      "I'm a Backend Engineer with 4.5+ years of experience building and hardening production APIs, microservices, and event-driven systems. Currently at Neutrinos in Bengaluru, I work on Node.js/TypeScript APIs for an enterprise insurance platform, focusing on security, performance, and Kubernetes deployments.",
+      "I'm a Backend Engineer with 5+ years of experience building and hardening production APIs, microservices, and event-driven systems. Currently at Neutrinos in Bengaluru, I work on Node.js/TypeScript APIs for a regulated insurance platform, focusing on application security and field-level encryption, performance, and Kubernetes/Helm deployments.",
       'My expertise spans managing Kafka producers and consumers processing 100K+ events/day across 21+ microservices, optimizing MongoDB aggregations to improve throughput by 5x, and implementing GraphQL Federation gateways that reduced production incidents by 60%.',
       "I've delivered backend infrastructure for platforms serving 15K+ active learners and built offline-first sync systems with conflict resolution for classrooms with unreliable connectivity.",
       "I transitioned into software engineering from a mechanical engineering background, completing a Full-Stack Web Development certification from Masai School in 2021. Starting with my first backend role at Lead School, I've grown from building REST APIs to owning microservices architectures and leading technical design.",
@@ -152,7 +152,7 @@ const ja: UI = {
   meta: {
     homeTitle: 'Suvam Adhikary | バックエンドエンジニア（Node.js・TypeScript・Kafka）',
     homeDescription:
-      'Node.js・TypeScript・Kafka・MongoDB を中心に、本番運用の API、マイクロサービス、イベント駆動システムの開発に4.5年以上携わるバックエンドエンジニア Suvam Adhikary のポートフォリオです。職務経歴と技術ケーススタディを掲載しています。',
+      'Node.js・TypeScript・Kafka・MongoDB を中心に、本番運用の API、マイクロサービス、イベント駆動システムの開発に5年以上携わるバックエンドエンジニア Suvam Adhikary のポートフォリオです。職務経歴と技術ケーススタディを掲載しています。',
     ogAltHome: (name: string, title: string, location: string) =>
       `${name}（${title}・${location}）のポートフォリオ紹介画像`,
     ogAltCaseStudy: (title: string, name: string) => `${name} のケーススタディ「${title}」`,
@@ -189,7 +189,7 @@ const ja: UI = {
     tagline:
       'Node.js・TypeScript・Kafka・MongoDB で、本番運用の API、マイクロサービス、イベント駆動システムを構築しています。',
     city: 'インド・ベンガルール',
-    years: '実務経験 4.5年以上',
+    years: '実務経験 5年以上',
     resume: '職務経歴書（PDF）',
     resumeHref: '/resume-ja.pdf',
     resumeFile: 'Suvam_Adhikary_Resume_JA.pdf',
@@ -220,7 +220,7 @@ const ja: UI = {
     titleHighlight: '本番で動き続ける',
     titleAfter: 'システムを、確かな設計で。',
     paragraphs: [
-      'Node.js・TypeScript を中心に、本番運用の API、マイクロサービス、イベント駆動システムの開発と堅牢化に4.5年以上携わってきたバックエンドエンジニアです。現在はベンガルールの Neutrinos で、エンタープライズ向け保険プラットフォームの Node.js / TypeScript API を担当し、セキュリティ、パフォーマンス、Kubernetes へのデプロイに注力しています。',
+      'Node.js・TypeScript を中心に、本番運用の API、マイクロサービス、イベント駆動システムの開発と堅牢化に5年以上携わってきたバックエンドエンジニアです。現在はベンガルールの Neutrinos で、規制要件のある保険プラットフォームの Node.js / TypeScript API を担当し、アプリケーションセキュリティやフィールドレベル暗号化、パフォーマンス改善、Kubernetes / Helm によるデプロイに注力しています。',
       'upGrad Education では、21以上のマイクロサービスにまたがって1日10万件以上のイベントを処理する Kafka のプロデューサー／コンシューマーを運用しました。あわせて MongoDB のアグリゲーションを最適化してスループットを5倍に高め、GraphQL Federation ゲートウェイの導入で本番障害を60%削減しています。',
       'アクティブ学習者1万5千人以上が利用するプラットフォームのバックエンド基盤を手がけたほか、通信環境が不安定な教室でも使えるよう、競合解決を備えたオフラインファーストの同期システムも構築しました。',
       '大学では機械工学を専攻し、その後ソフトウェアエンジニアへ転身しました。2021年に Masai School のフルスタック Web 開発コースを修了し、Lead School で初めてバックエンドを担当して以来、REST API の開発からマイクロサービスアーキテクチャのオーナーシップ、技術設計のリードへと役割を広げてきました。',

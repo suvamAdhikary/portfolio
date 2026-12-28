@@ -28,15 +28,15 @@ const ym = (s) => {
 };
 
 const summary = [
-  'Node.js・TypeScript・Kafka・MongoDB・MSSQL を用いて、本番運用の API、マイクロサービス、イベント駆動システムの開発と堅牢化に4.5年以上携わってきたバックエンドエンジニアです。',
-  'プロダクト企業とエンタープライズの両方のプラットフォームで、パフォーマンス最適化、API セキュリティ、可観測性の強化、Kubernetes へのデプロイを担当してきました。',
+  'Node.js・TypeScript・Kafka・MongoDB・MSSQL を用いて、本番運用の API、マイクロサービス、イベント駆動システムの開発と堅牢化に5年以上携わってきたバックエンドエンジニアです。',
+  'プロダクト企業と、規制要件のあるエンタープライズのプラットフォームの双方で、アプリケーションセキュリティ、フィールドレベル暗号化、パフォーマンス最適化、可観測性の強化、Kubernetes / Helm によるデプロイを担当してきました。',
 ];
 
 const skills = [
   ['言語', 'TypeScript, JavaScript, SQL, Python'],
-  ['バックエンド', 'Node.js, NestJS, Express.js, REST API, GraphQL, GraphQL Federation'],
+  ['バックエンド・セキュリティ', 'Node.js, NestJS, Express.js, REST API, GraphQL Federation, TypeBox, AJV, アプリケーションセキュリティ, セキュリティスキャン, AES-256-GCM / フィールドレベル暗号化, JWT'],
   ['データ・メッセージング', 'MongoDB, MSSQL, MySQL, Redis, Apache Kafka, RabbitMQ'],
-  ['クラウド・DevOps', 'AWS EC2, Docker, Kubernetes, kubectl, k9s, CI/CD'],
+  ['クラウド・DevOps', 'AWS（EC2, S3, Cognito）, Docker, Kubernetes, Helm, kubectl, k9s, CI/CD'],
   ['可観測性・設計', 'Winston, Kibana, Grafana, マイクロサービス, イベント駆動アーキテクチャ, JWT'],
 ];
 
@@ -50,11 +50,12 @@ const workStyle = {
 };
 const work = {
   Neutrinos: {
-    about: 'エンタープライズ向け保険プラットフォームのバックエンド API を担当。',
+    about: '規制要件のあるエンタープライズ向け保険プラットフォームのバックエンド API とアプリケーションセキュリティを担当。',
     bullets: [
-      'Node.js / TypeScript の API フロー15本以上を堅牢化。パラメータ化した MSSQL クエリ、構造化ログ、エラーハンドリングの標準化、JWT ミドルウェア、個人情報（PII）を出力しないログを導入',
-      '認証、ユーザー、保険契約、自動車保険、保険金請求の各領域で API を開発・リファクタリング。社内業務向けの管理 CMS とレポート API も構築',
-      'AWS EC2 から kubectl apply で Kubernetes ワークロードをデプロイ。リリース時や本番障害の調査では、k9s でロールアウト、Pod の状態、ログを監視',
+      '顧客向け・管理向けの Node.js / TypeScript バックエンドに、AES-256-GCM によるフィールドレベル暗号化（値ごとの IV、AAD、バージョン付きキー ID）を設計・導入。政府発行 ID やパスポートなど機微な本人確認項目を完全一致で検索できるよう、HMAC-SHA256 のブラインドインデックスを併用しました。off → dual → encrypted の段階的なロールアウト、読み取り時の復号処理の一元化、再開可能なバックフィルジョブ（バッチ処理、検証、ドライラン、ロールバック）を構築し、250件以上の自動チェックで品質を担保。API の仕様を一切変えずに、重大度の高い指摘を解消しました',
+      '規制要件のある保険プラットフォームで、本番稼働中の API フロー15本以上を堅牢化。パラメータ化した MSSQL、TypeBox / AJV によるフェイルクローズ（検証に失敗したら通さない）な入力検証、タイミング攻撃に強い JWT / API キー認証、個人情報（PII）を出力しないログを導入しました（回帰・差分テストのシナリオ27件、リクエスト257件）。OTP・ログイン時のアカウント列挙、レート制限、PII へのアクセス制御、リトライ回数の上限、テンプレートの許可リスト化など、ペネトレーションテストやレビューで挙がった指摘を解消し、コード生成パイプラインが認証ミドルウェアを取りこぼさないよう、問題があれば失敗させる CI チェックも追加しました',
+      'モノリスから認証機能を切り出し、AWS Cognito の JWT を検証する専用の認証マイクロサービスを構築。認証、保険契約、自動車保険、保険金請求の中核 API と、管理用の CMS・レポート API を提供しました。外部の保険金請求ポータルへのアップロードも、バッチ化、被保険者単位での早期開始、失敗した書類だけを再送する仕組みで信頼性を改善しました',
+      '顧客向け・管理向け・保険金請求の各サービスについて、Helm を用いた Kubernetes リリース（イメージの昇格、シークレットや環境変数の設定、暗号化ロールアウトのモード切り替え）を、kubectl / k9s で全環境にわたり担当。毎日行われる、国境を越えたエンタープライズのステークホルダーとの打ち合わせやセキュリティレビューで、バックエンド側の主な窓口を務めました',
     ],
   },
   'upGrad Education': {
@@ -181,7 +182,7 @@ table.edu tr:last-child td { border-bottom: 0; }
   <div>
     <div class="name">${esc(profile.name)}</div>
     <div class="title">バックエンドエンジニア</div>
-    <div class="stack">Node.js / TypeScript / Kafka / マイクロサービス</div>
+    <div class="stack">Node.js / TypeScript / API セキュリティ / Kafka / マイクロサービス</div>
   </div>
   <div class="contact">
     インド・ベンガルール（転居可）<br>
