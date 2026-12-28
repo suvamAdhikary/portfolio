@@ -19,9 +19,10 @@
       "current": true,
       "location": "Bengaluru, India",
       "highlights": [
-        "Hardened 15+ Node.js/TypeScript API flows for an enterprise insurance platform through parameterized MSSQL queries, structured logging, standardized error handling, JWT middleware, and PII-safe logs",
-        "Delivered and refactored APIs across authentication, users, policies, motor, and claims; also built admin CMS and reporting APIs for internal operations",
-        "Deployed Kubernetes workloads from AWS EC2 using kubectl apply; monitored rollouts, pod health, and logs with k9s during releases and production troubleshooting"
+        "Designed and shipped AES-256-GCM field-level encryption (per-value IV, AAD, versioned key IDs) with HMAC-SHA256 blind indexes for exact-match search on sensitive identity fields (government ID/passport) across customer and admin Node.js/TypeScript backends; built staged rollout (off -> dual -> encrypted), centralized read decryption, and a resumable backfill job (batching, verification, dry-run, rollback) backed by 250+ automated checks, closing a high-severity finding with zero API contract changes",
+        "Hardened 15+ production API flows for a regulated insurance platform via parameterized MSSQL, TypeBox/AJV fail-closed validation, timing-safe JWT/API-key gates, and PII-safe logging (27 regression/differential scenarios, 257 requests); closed pentest/review findings (OTP/login enumeration, rate limiting, PII access gates, retry caps, template allow-listing) and added fail-closed CI checks preventing code-generation pipelines from dropping auth middleware",
+        "Carved out authentication from a monolith into a dedicated auth microservice with AWS Cognito JWT verification; delivered core auth, policy, motor, claims, and admin CMS/reporting APIs, and improved third-party claims-portal upload reliability (batched uploads, per-insured early start, failed-document-only retries)",
+        "Owned Kubernetes releases via Helm across customer, admin, and claims services (image promotions, secret/env config, encryption rollout modes) across all environments using kubectl/k9s; served as primary backend point of contact in daily cross-border enterprise stakeholder and security-review calls"
       ]
     },
     {
@@ -67,17 +68,10 @@
   ],
   "skills": {
     "Backend & Languages": ["Node.js", "TypeScript", "JavaScript", "SQL", "Python"],
-    "Frameworks & Tools": ["NestJS", "Express.js", "GraphQL Federation", "REST APIs"],
-    "Data & Messaging": [
-      "MongoDB",
-      "MSSQL",
-      "MySQL",
-      "PostgreSQL",
-      "Redis",
-      "Apache Kafka",
-      "RabbitMQ"
-    ],
-    "DevOps & Cloud": ["Kubernetes", "kubectl", "k9s", "Docker", "AWS EC2", "CI/CD"],
+    "Frameworks & Tools": ["NestJS", "Express.js", "GraphQL Federation", "REST APIs", "TypeBox", "AJV"],
+    "Security": ["Application Security", "Security Scanning", "AES-256-GCM / Field-Level Encryption"],
+    "Data & Messaging": ["MongoDB", "MSSQL", "MySQL", "PostgreSQL", "Redis", "Apache Kafka", "RabbitMQ"],
+    "DevOps & Cloud": ["Kubernetes", "Helm", "kubectl", "k9s", "Docker", "AWS (EC2, S3, Cognito)", "CI/CD"],
     "Observability": ["Winston", "Kibana", "Grafana", "Structured Logging"]
   },
   "education": [

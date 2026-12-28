@@ -34,7 +34,9 @@ const coreStack = [
   'RabbitMQ',
   'Kubernetes',
   'Docker',
-  'AWS EC2',
+  'AWS (EC2, S3, Cognito)',
+  'Helm',
+  'Application Security',
 ];
 const allSkills: string[] = Object.values(profile.skills).flat();
 const knowsAbout = coreStack.filter((s) => allSkills.includes(s));
